@@ -11,20 +11,17 @@ file(GLOB LUA_SRC ${CMAKE_SOURCE_DIR}/third_party/lua/src/*.c)
 list(FILTER LUA_SRC EXCLUDE REGEX ".*/(lua|luac)\\.c$")
 add_library(lua54 STATIC ${LUA_SRC})
 target_include_directories(lua54 PUBLIC ${CMAKE_SOURCE_DIR}/third_party/lua/src)
-target_compile_definitions(lua54 PRIVATE LUA_USE_POSIX)
+# LUA_USE_POSIX kapali: eski Android API'de fseeko yok. mkstemp acik.
+target_compile_definitions(lua54 PRIVATE LUA_USE_MKSTEMP)
+target_compile_options(lua54 PRIVATE -Wno-deprecated-declarations)
 set_target_properties(lua54 PROPERTIES POSITION_INDEPENDENT_CODE ON)
-
-# ---- Dobby (statik) ----
-set(DOBBY_GENERATE_SHARED OFF CACHE BOOL "" FORCE)
-set(DOBBY_DEBUG OFF CACHE BOOL "" FORCE)
-set(Plugin.SymbolResolver OFF CACHE BOOL "" FORCE)
-add_subdirectory(${CMAKE_SOURCE_DIR}/third_party/Dobby EXCLUDE_FROM_ALL)
 
 # ---- S-Executor ----
 add_library(sexecutor SHARED
   native/sexecutor.cpp
   native/game.cpp
+  native/hook.cpp
   native/lua_engine.cpp
   native/log.cpp)
 target_include_directories(sexecutor PRIVATE native)
-target_link_libraries(sexecutor lua54 dobby log dl)
+target_link_libraries(sexecutor lua54 log dl)

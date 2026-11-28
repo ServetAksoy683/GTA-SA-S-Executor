@@ -5,10 +5,9 @@
 #include <unistd.h>
 #include <atomic>
 #include "game.h"
+#include "hook.h"
 #include "lua_engine.h"
 #include "log.h"
-
-extern "C" int DobbyHook(void* address, void* replace_func, void** origin_func);
 
 namespace {
 
@@ -28,8 +27,10 @@ void* bootThread(void*) {
   if (!lua_engine::init()) { LOGE("lua_engine baslatilamadi"); return nullptr; }
 
   void* target = game::gameProcessAddr();
-  int r = DobbyHook(target, (void*)hook_CGame_Process, (void**)&orig_CGame_Process);
-  LOGI("CGame::Process hook sonucu: %d (orig=%p)", r, (void*)orig_CGame_Process);
+  // libGTASA v2.00 CGame::Process ilk 8 bayt: push {r4-r7,lr}; add r7,sp,#12; str.w fp,[sp,#-4]!
+  static const unsigned char kExpect[8] = {0xf0, 0xb5, 0x03, 0xaf, 0x4d, 0xf8, 0x04, 0xbd};
+  bool ok = hookThumb(target, (void*)hook_CGame_Process, (void**)&orig_CGame_Process, kExpect);
+  LOGI("CGame::Process hook: %s (orig=%p)", ok ? "OK" : "BASARISIZ", (void*)orig_CGame_Process);
   return nullptr;
 }
 

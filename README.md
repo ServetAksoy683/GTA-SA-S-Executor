@@ -3,7 +3,7 @@
 Kisisel kullanim icin Lua tabanli script calistirici. Hedef: GTA SA Android v2.00, ARM32.
 
 ## Nasil calisir
-`libsexecutor.so`, `libGTASA.so` yuklenince `CGame::Process` fonksiyonuna hook atar.
+`libsexecutor.so`, `libGTASA.so` yuklenince `CGame::Process` fonksiyonuna hook atar (kendi minimal Thumb hook'umuz, ek kutuphane yok).
 Her karede Lua scriptleri calisir. Oyunun kendi sembolleri `dlsym` ile bulunur
 (sabit offset yok). Her script bir coroutine'dir: `wait(saniye)` ile durur, `spawn(fn)`
 ile yeni gorev acilir. `wait()` olmadan sonsuz donguye giren script otomatik durdurulur.
