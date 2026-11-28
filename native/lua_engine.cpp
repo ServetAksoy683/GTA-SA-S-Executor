@@ -43,7 +43,7 @@ bool g_infAmmo = false;
 std::set<int> g_weapons;          // giveWeapon ile verilenler (sinirsiz mermi icin)
 bool g_autorunDone = false;
 bool g_runFilesOff = false;
-double g_nextPoll = 0, g_nextWanted = 0, g_nextAmmo = 0;
+double g_nextPoll = 0, g_nextWanted = 0, g_nextAmmo = 0, g_nextInit = 0;
 
 const int kInstrLimit = 5000000;  // wait() olmadan sonsuz donguye karsi koruma
 
@@ -275,6 +275,7 @@ namespace lua_engine {
 const std::string& baseDir() { return g_base; }
 
 bool init() {
+  if (L) return true;
   const char* cands[] = {
     "/sdcard/S-Executor",
     "/storage/emulated/0/Android/data/com.rockstargames.gtasa/files/S-Executor",
@@ -289,7 +290,7 @@ bool init() {
   mkdirs(g_base + "/scripts");
   mkdirs(g_base + "/autorun");
   slog::setFile(g_base + "/log.txt");
-  LOGI("S-Executor 0.1 (faz 1) | klasor: %s", g_base.c_str());
+  LOGI("S-Executor 0.2 (faz 2) | klasor: %s", g_base.c_str());
 
   L = luaL_newstate();
   if (!L) return false;
@@ -310,7 +311,7 @@ bool init() {
   reg("cheat", l_cheat);
   reg("cheats", l_cheats);
 
-  lua_pushstring(L, "0.1");
+  lua_pushstring(L, "0.2");
   lua_setglobal(L, "S_VERSION");
   lua_pushstring(L, g_base.c_str());
   lua_setglobal(L, "S_DIR");
@@ -333,8 +334,12 @@ void runFile(const std::string& path) {
 }
 
 void tick() {
-  if (!L) return;
   double t = nowSec();
+  if (!L) {                       // klasor/izin sonradan gelebilir: 2 sn'de bir tekrar dene
+    if (t < g_nextInit) return;
+    g_nextInit = t + 2.0;
+    if (!init()) return;
+  }
 
   std::deque<Pending> local;
   { std::lock_guard<std::mutex> l(g_mu); local.swap(g_pending); }

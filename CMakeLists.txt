@@ -22,6 +22,7 @@ add_library(sexecutor SHARED
   native/game.cpp
   native/hook.cpp
   native/lua_engine.cpp
+  native/ui_bridge.cpp
   native/log.cpp)
 target_include_directories(sexecutor PRIVATE native)
 target_link_libraries(sexecutor lua54 log dl)

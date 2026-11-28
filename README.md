@@ -1,4 +1,4 @@
-# S-Executor (GTA San Andreas Android, Lua) - Faz 1
+# S-Executor (GTA San Andreas Android, Lua) - Faz 2
 
 Kisisel kullanim icin Lua tabanli script calistirici. Hedef: GTA SA Android v2.00, ARM32.
 
@@ -46,3 +46,16 @@ Ornek scriptler `lua/` klasorunde; `/S-Executor/scripts/` icine kopyala.
 
 Derleme GitHub Actions'ta yapilir: Actions sekmesi -> build -> Artifacts -> libsexecutor.
 APK'ya ekleme adimlari: `docs/APK_YAMA.md`
+
+
+## Faz 2: arayuz
+Oyun acilinca ekranda kayan **S** butonu cikar (surukleyebilirsin). Dokununca sagdan panel acilir,
+oyun durmaz. Sag kenardaki ikonlar: Ana Sayfa, Editor (gecici, kaydedilmez), S-Menu, Ayarlar, Cikis.
+- **Ana Sayfa:** scripts/ klasorundeki scriptler, "+ Script ekle" ile ad verip yapistir, Calistir, Sil (basili tut)
+- **Editor:** kodu yapistir, Calistir / Panodan calistir. Oyundan cikinca silinir.
+- **S-Menu:** hazir scriptler (aranma, silah, para, arac, hava...) ve acik/kapali dugmeler
+- **Ayarlar:** tema rengi
+
+Arayuz Java ile yazildi (`java/com/sexecutor`), CI'da `scripts/build_ui.sh` ile dex'e derlenir ve
+`libsexecutor.so` icine gomulur. Ek dosya yok: `.so` oyunda dex'i `code_cache`'e yazip DexClassLoader ile yukler.
+APK'ya yine sadece `libplugin_sexecutor.so` eklenir.

@@ -7,6 +7,7 @@
 #include "game.h"
 #include "hook.h"
 #include "lua_engine.h"
+#include "ui_bridge.h"
 #include "log.h"
 
 namespace {
@@ -15,6 +16,7 @@ void (*orig_CGame_Process)() = nullptr;
 
 void hook_CGame_Process() {
   if (orig_CGame_Process) orig_CGame_Process();
+  ui::onGameTick();
   lua_engine::tick();
 }
 
@@ -24,7 +26,7 @@ void* bootThread(void*) {
     usleep(100 * 1000);
     if (++tries > 1200) { LOGE("libGTASA.so bulunamadi"); return nullptr; }
   }
-  if (!lua_engine::init()) { LOGE("lua_engine baslatilamadi"); return nullptr; }
+  lua_engine::init();   // basarisizsa (izin yok) tick icinde tekrar denenir
 
   void* target = game::gameProcessAddr();
   // libGTASA v2.00 CGame::Process ilk 8 bayt: push {r4-r7,lr}; add r7,sp,#12; str.w fp,[sp,#-4]!
@@ -38,6 +40,7 @@ std::atomic<bool> g_started{false};
 
 void boot() {
   if (g_started.exchange(true)) return;
+  ui::captureEarly();
   pthread_t t;
   pthread_create(&t, nullptr, bootThread, nullptr);
   pthread_detach(t);
