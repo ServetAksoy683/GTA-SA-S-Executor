@@ -124,18 +124,6 @@ public final class UI {
         Native.log("arayuz hazir");
     }
 
-    private static int inGameTicks = 0;
-
-    /** Depolama iznini oyuna girdikten sonra, kurulum basina yalnizca bir kez ister. */
-    private static void maybeAskStorage() {
-        if (Build.VERSION.SDK_INT < 23) return;
-        if (prefs.getBoolean("askedStorage", false)) return;
-        String w = "android.permission.WRITE_EXTERNAL_STORAGE";
-        if (act.checkSelfPermission(w) == PackageManager.PERMISSION_GRANTED) return;
-        prefs.edit().putBoolean("askedStorage", true).apply();
-        act.requestPermissions(new String[]{w}, 4242);
-    }
-
     /** Klavye acilinca arayuz yukari kalksin. */
     private static void installKeyboardLift() {
         root.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
@@ -166,14 +154,6 @@ public final class UI {
 
     private static void slowTick() {
         String[] s = Native.stats().split("\\|");
-        if (s.length >= 3) {
-            // oyuncu ~5 sn oyunda kaldiysa izin iste (acilista degil)
-            if ("1".equals(s[2])) {
-                if (++inGameTicks == 8) maybeAskStorage();
-            } else {
-                inGameTicks = 0;
-            }
-        }
         if (!panelOpen) return;
         if (page == 1 && stFps != null && s.length >= 2) {
             stFps.setText(s[0] + " FPS");
