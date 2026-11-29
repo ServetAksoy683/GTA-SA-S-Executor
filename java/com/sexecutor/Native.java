@@ -6,4 +6,10 @@ final class Native {
     static native void runFile(String path);
     static native String baseDir();
     static native void log(String msg);
+    static native String pollUi();
+    static native void uiEvent(String kind, String id, String value);
+    static native String getLog();
+    static native void clearLog();
+    static native String stats();
+    static native void runBuiltin(String name);
 }

@@ -14,57 +14,81 @@ import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
 import android.graphics.RectF;
-import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
-import android.text.InputType;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.util.DisplayMetrics;
-import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.inputmethod.EditorInfo;
+import android.view.ViewTreeObserver;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 
-/** S-Executor arayuzu: kayan S butonu + sagdan acilan panel. */
+/** S-Executor arayuzu: kayan S butonu + sagdan acilan Delta tarzi panel. */
 public final class UI {
+    private static final int MATCH = Kit.MATCH;
+    private static final int WRAP = Kit.WRAP;
+
     private static Activity act;
     private static FrameLayout root;
+    private static FrameLayout winLayer;
     private static ImageView fab;
     private static LinearLayout panel;
     private static FrameLayout content;
     private static LinearLayout iconBar;
-    private static FrameLayout editorLayer;
     private static SharedPreferences prefs;
+    private static final Handler H = new Handler(Looper.getMainLooper());
 
-    private static float dp = 1f;
-    private static int accent = 0xFF2F9BFF;
     private static int page = 0;
     private static boolean panelOpen = false;
-    private static String tempCode = "";
+    private static String homeFilter = "";
     private static final boolean[] toggleState = new boolean[SMenu.TOGGLES.length];
 
-    private static final int C_BG = 0xF0151827;
-    private static final int C_CARD = 0xFF1F2235;
-    private static final int C_TEXT = 0xFFEAEAF2;
-    private static final int C_SUB = 0xFF9A9CB4;
+    // editor sekmeleri (bellekte; oyundan cikinca silinir)
+    private static final class Tab {
+        String name;
+        String code;
+        Tab(String n, String c) { name = n; code = c; }
+    }
+    private static final ArrayList<Tab> tabs = new ArrayList<Tab>();
+    private static int tabCur = 0;
+    private static int nextTab = 2;
+    private static EditText edEt;
+    private static boolean edLoading = false;
+    private static LinearLayout tabBar;
+    private static TextView stFps;
+    private static TextView stTasks;
+    private static TextView consoleTv;
+    private static ScrollView consoleSv;
+    private static String lastLog = "";
 
     private static final int[] THEMES = {
-        0xFF2F9BFF, 0xFF8E5CFF, 0xFF2ECC71, 0xFFFF5C5C, 0xFFFFB300, 0xFFFF6FB5, 0xFF00D2D3
+        0xFF2B9BFF, 0xFF8E5CFF, 0xFF2ECC71, 0xFFFF5C5C, 0xFFFFB300, 0xFFFF6FB5, 0xFF00D2D3
     };
+
+    private static final String DEFAULT_CODE =
+            "-- S-Executor'ı kullandığın için teşekkürler <3\n"
+            + "-- Kişisel kullanım için yapıldı. Lua 5.4\n"
+            + "-- Soldaki S-Mod kartına basarak hazır arayüzü açabilirsin.\n\n"
+            + "print(\"Merhaba S-Executor\")\n";
 
     // ------------------------------------------------------------ baslangic
 
@@ -83,16 +107,22 @@ public final class UI {
 
     private static void init() {
         if (root != null) return;
-        dp = act.getResources().getDisplayMetrics().density;
+        Kit.act = act;
+        Kit.dp = act.getResources().getDisplayMetrics().density;
         prefs = act.getSharedPreferences("sexecutor", Context.MODE_PRIVATE);
-        accent = prefs.getInt("accent", accent);
+        Kit.accent = prefs.getInt("accent", Kit.accent);
+        tabs.add(new Tab("script1.lua", DEFAULT_CODE));
         requestStorage();
 
         root = new FrameLayout(act);
-        act.addContentView(root, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        buildFab();
+        act.addContentView(root, new ViewGroup.LayoutParams(MATCH, MATCH));
         buildPanel();
+        winLayer = new FrameLayout(act);
+        root.addView(winLayer, new FrameLayout.LayoutParams(MATCH, MATCH));
+        LuaUi.init(winLayer);
+        buildFab();
+        installKeyboardLift();
+        H.post(LOOP);
         Native.log("arayuz hazir");
     }
 
@@ -101,6 +131,55 @@ public final class UI {
         String w = "android.permission.WRITE_EXTERNAL_STORAGE";
         if (act.checkSelfPermission(w) != PackageManager.PERMISSION_GRANTED) {
             act.requestPermissions(new String[]{w, "android.permission.READ_EXTERNAL_STORAGE"}, 4242);
+        }
+    }
+
+    /** Klavye acilinca arayuz yukari kalksin. */
+    private static void installKeyboardLift() {
+        root.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
+            @Override public void onGlobalLayout() {
+                Rect r = new Rect();
+                root.getWindowVisibleDisplayFrame(r);
+                int full = root.getRootView().getHeight();
+                int hidden = full - r.bottom;
+                int pad = hidden > Kit.px(120) ? hidden : 0;
+                if (root.getPaddingBottom() != pad) root.setPadding(0, 0, 0, pad);
+            }
+        });
+    }
+
+    private static final Runnable LOOP = new Runnable() {
+        int n = 0;
+        @Override public void run() {
+            try {
+                String f = Native.pollUi();
+                if (f != null) LuaUi.applyFrame(f);
+                if ((++n % 20) == 0) slowTick();
+            } catch (Throwable t) {
+                Native.log("dongu hatasi: " + t);
+            }
+            H.postDelayed(this, 33);
+        }
+    };
+
+    private static void slowTick() {
+        if (!panelOpen) return;
+        if (page == 1 && stFps != null) {
+            String[] s = Native.stats().split("\\|");
+            if (s.length == 2) {
+                stFps.setText(s[0] + " FPS");
+                stTasks.setText(s[1] + " görev");
+            }
+        }
+        if (page == 3 && consoleTv != null) {
+            String log = Native.getLog();
+            if (!log.equals(lastLog)) {
+                lastLog = log;
+                consoleTv.setText(log);
+                consoleSv.post(new Runnable() {
+                    @Override public void run() { consoleSv.fullScroll(View.FOCUS_DOWN); }
+                });
+            }
         }
     }
 
@@ -118,12 +197,12 @@ public final class UI {
     }
 
     private static void buildFab() {
-        int size = (int) (50 * dp);
+        int size = Kit.px(50);
         fab = new ImageView(act);
         fab.setImageBitmap(roundedLogo(size));
         fab.setAlpha(0.92f);
         root.addView(fab, new FrameLayout.LayoutParams(size, size));
-        fab.setX(8 * dp);
+        fab.setX(Kit.px(8));
         fab.setY(act.getResources().getDisplayMetrics().heightPixels * 0.35f);
         fab.setOnTouchListener(new View.OnTouchListener() {
             float dx, dy, sx, sy;
@@ -139,14 +218,12 @@ public final class UI {
                         moved = false;
                         return true;
                     case MotionEvent.ACTION_MOVE:
-                        if (Math.abs(e.getRawX() - sx) > 8 * dp || Math.abs(e.getRawY() - sy) > 8 * dp) {
+                        if (Math.abs(e.getRawX() - sx) > Kit.px(8) || Math.abs(e.getRawY() - sy) > Kit.px(8)) {
                             moved = true;
                         }
                         if (moved) {
-                            float nx = Math.max(0, Math.min(root.getWidth() - v.getWidth(), e.getRawX() + dx));
-                            float ny = Math.max(0, Math.min(root.getHeight() - v.getHeight(), e.getRawY() + dy));
-                            v.setX(nx);
-                            v.setY(ny);
+                            v.setX(Math.max(0, Math.min(root.getWidth() - v.getWidth(), e.getRawX() + dx)));
+                            v.setY(Math.max(0, Math.min(root.getHeight() - v.getHeight(), e.getRawY() + dy)));
                         }
                         return true;
                     case MotionEvent.ACTION_UP:
@@ -161,29 +238,29 @@ public final class UI {
 
     // ------------------------------------------------------------ panel
 
-    private static void buildPanel() {
+    private static int panelWidth() {
         DisplayMetrics dm = act.getResources().getDisplayMetrics();
-        int pw = (int) Math.min(dm.widthPixels * 0.62f, 660 * dp);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                pw, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END);
-        lp.setMargins(0, (int) (6 * dp), (int) (6 * dp), (int) (6 * dp));
+        return (int) Math.min(dm.widthPixels * 0.80f, Kit.px(1000));
+    }
 
+    private static void buildPanel() {
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(panelWidth(), MATCH, Gravity.END);
         panel = new LinearLayout(act);
         panel.setOrientation(LinearLayout.HORIZONTAL);
-        panel.setBackground(round(C_BG, 22, 0x33FFFFFF));
         panel.setClickable(true);
         panel.setVisibility(View.GONE);
-        root.addView(panel, lp);
+        root.addView(panel, 0, lp);
 
         content = new FrameLayout(act);
-        panel.addView(content, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        content.setBackgroundColor(0x4D090B14);
+        panel.addView(content, new LinearLayout.LayoutParams(0, MATCH, 1f));
 
         iconBar = new LinearLayout(act);
         iconBar.setOrientation(LinearLayout.VERTICAL);
         iconBar.setGravity(Gravity.CENTER_HORIZONTAL);
-        int ip = (int) (8 * dp);
-        iconBar.setPadding(ip, ip, ip, ip);
-        panel.addView(iconBar, new LinearLayout.LayoutParams((int) (66 * dp), ViewGroup.LayoutParams.MATCH_PARENT));
+        iconBar.setPadding(Kit.px(8), Kit.px(14), Kit.px(8), Kit.px(14));
+        iconBar.setBackgroundColor(Kit.BAR);
+        panel.addView(iconBar, new LinearLayout.LayoutParams(Kit.px(76), MATCH));
 
         showPage(page);
     }
@@ -196,10 +273,6 @@ public final class UI {
             panel.setVisibility(View.VISIBLE);
             panel.setTranslationX(0);
         }
-    }
-
-    private static int panelWidth() {
-        return panel.getLayoutParams().width;
     }
 
     private static void togglePanel() {
@@ -216,6 +289,7 @@ public final class UI {
 
     private static void hidePanel() {
         panelOpen = false;
+        hideIme();
         panel.animate().translationX(panelWidth()).setDuration(160).withEndAction(new Runnable() {
             @Override public void run() {
                 if (!panelOpen) panel.setVisibility(View.GONE);
@@ -223,50 +297,86 @@ public final class UI {
         }).start();
     }
 
+    private static void hideIme() {
+        try {
+            InputMethodManager imm = (InputMethodManager) act.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null && root != null) imm.hideSoftInputFromWindow(root.getWindowToken(), 0);
+        } catch (Throwable ignored) { }
+    }
+
     private static void buildIconBar() {
         iconBar.removeAllViews();
-        String[] glyph = {"\u2302", "\uD83C\uDFAE", "S", "\u2699", "\u2715"};
-        for (int i = 0; i < 5; i++) {
+        int[] icons = {Icons.HOME, Icons.GAMEPAD, Icons.BOLT, Icons.TERMINAL, Icons.GEAR, Icons.EXIT};
+        for (int i = 0; i < icons.length; i++) {
             final int idx = i;
-            if (i == 4) {
+            if (i == icons.length - 1) {
                 iconBar.addView(new View(act), new LinearLayout.LayoutParams(1, 0, 1f));
             }
-            TextView b = new TextView(act);
-            b.setText(glyph[i]);
-            b.setGravity(Gravity.CENTER);
-            b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
-            b.setTypeface(Typeface.DEFAULT_BOLD);
-            boolean active = (i == page) && i != 4 && i != 1;
-            b.setTextColor(active ? Color.WHITE : C_SUB);
-            b.setBackground(round(active ? accent : C_CARD, 14, 0));
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams((int) (50 * dp), (int) (50 * dp));
-            p.topMargin = (int) (8 * dp);
-            iconBar.addView(b, p);
-            b.setOnClickListener(new View.OnClickListener() {
+            boolean active = (i == page) && i != icons.length - 1;
+            int bg = active ? Kit.accent : 0xFF2A2D3E;
+            FrameLayout chip = new FrameLayout(act);
+            chip.setBackground(Kit.round(bg, 15, 0, 0));
+            Icons.IconView ic = new Icons.IconView(act, icons[i], active ? Color.WHITE : 0xFFB5B9CF, bg);
+            int pad = Kit.px(13);
+            ic.setPadding(pad, pad, pad, pad);
+            chip.addView(ic, new FrameLayout.LayoutParams(MATCH, MATCH));
+            chip.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
-                    if (idx == 4) hidePanel();
-                    else if (idx == 1) openEditor(false);
-                    else showPage(idx);
+                    if (idx == 5) hidePanel(); else showPage(idx);
                 }
             });
+            iconBar.addView(chip, Kit.lpm(Kit.px(52), Kit.px(52), 0f, 0, 8, 0, 0));
         }
     }
 
     private static void showPage(int i) {
         page = i;
         content.removeAllViews();
+        edEt = null;
+        stFps = null;
+        consoleTv = null;
         View v;
         switch (i) {
+            case 1: v = pageEditor(); break;
             case 2: v = pageSMenu(); break;
-            case 3: v = pageSettings(); break;
+            case 3: v = pageConsole(); break;
+            case 4: v = pageSettings(); break;
             default: v = pageHome(); page = 0; break;
         }
-        content.addView(v, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        content.addView(v, new FrameLayout.LayoutParams(MATCH, MATCH));
         buildIconBar();
     }
 
-    // ------------------------------------------------------------ sayfalar
+    // ------------------------------------------------------------ ortak parcalar
+
+    private static LinearLayout card() {
+        LinearLayout c = new LinearLayout(act);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setBackground(Kit.round(Kit.CARD, 18, 0, 0));
+        int p = Kit.px(16);
+        c.setPadding(p, p, p, p);
+        return c;
+    }
+
+    private static LinearLayout row() {
+        LinearLayout r = new LinearLayout(act);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setBackground(Kit.round(Kit.CARD, 16, 0, 0));
+        r.setPadding(Kit.px(16), Kit.px(12), Kit.px(12), Kit.px(12));
+        return r;
+    }
+
+    private static LinearLayout titleDesc(String title, String desc) {
+        LinearLayout c = new LinearLayout(act);
+        c.setOrientation(LinearLayout.VERTICAL);
+        TextView t = Kit.text(title, 16, Kit.TEXT, true);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        c.addView(t);
+        if (desc != null && desc.length() > 0) c.addView(Kit.text(desc, 12, Kit.SUB, false));
+        return c;
+    }
 
     private static File scriptsDir() {
         String b = Native.baseDir();
@@ -275,270 +385,6 @@ public final class UI {
         d.mkdirs();
         return d;
     }
-
-    private static View pageHome() {
-        LinearLayout col = column();
-        col.addView(text("Ana Sayfa", 20, C_TEXT, true));
-        col.addView(text("Scriptler: " + scriptsDir().getAbsolutePath(), 11, C_SUB, false));
-
-        LinearLayout row = new LinearLayout(act);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.addView(button("+ Script ekle", true, new View.OnClickListener() {
-            @Override public void onClick(View v) { openEditor(true); }
-        }), margins(0, 10, 8, 0));
-        row.addView(button("Yenile", false, new View.OnClickListener() {
-            @Override public void onClick(View v) { showPage(0); }
-        }), margins(0, 10, 0, 0));
-        col.addView(row);
-
-        File[] files = scriptsDir().listFiles();
-        if (files != null) {
-            Arrays.sort(files, new Comparator<File>() {
-                @Override public int compare(File a, File b) { return a.getName().compareToIgnoreCase(b.getName()); }
-            });
-        }
-
-        ScrollView sv = new ScrollView(act);
-        LinearLayout list = new LinearLayout(act);
-        list.setOrientation(LinearLayout.VERTICAL);
-        sv.addView(list);
-        int count = 0;
-        if (files != null) {
-            for (final File f : files) {
-                if (!f.isFile() || !f.getName().toLowerCase().endsWith(".lua")) continue;
-                count++;
-                LinearLayout card = card();
-                String nm = f.getName().substring(0, f.getName().length() - 4);
-                card.addView(text(nm, 15, C_TEXT, true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-                TextView run = button("\u25B6 Çalıştır", true, new View.OnClickListener() {
-                    @Override public void onClick(View v) {
-                        Native.runFile(f.getAbsolutePath());
-                        toast("Çalıştırıldı: " + f.getName());
-                    }
-                });
-                run.setOnLongClickListener(new View.OnLongClickListener() {
-                    @Override public boolean onLongClick(View v) { return false; }
-                });
-                card.addView(run);
-                TextView del = button("Sil", false, new View.OnClickListener() {
-                    @Override public void onClick(View v) { toast("Silmek için basılı tut"); }
-                });
-                del.setOnLongClickListener(new View.OnLongClickListener() {
-                    @Override public boolean onLongClick(View v) {
-                        f.delete();
-                        showPage(0);
-                        return true;
-                    }
-                });
-                card.addView(del, margins(0, 0, 0, 0));
-                list.addView(card, cardParams());
-            }
-        }
-        if (count == 0) {
-            TextView t = text("Henüz script yok. '+ Script ekle' ile yapıştır ya da .lua dosyasını bu klasöre at. "
-                    + "Klasör görünmüyorsa depolama iznini kontrol et.", 13, C_SUB, false);
-            t.setPadding(0, (int) (14 * dp), 0, 0);
-            list.addView(t);
-        }
-        col.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        return col;
-    }
-
-    private static View pageSMenu() {
-        LinearLayout col = column();
-        col.addView(text("S-Menu", 20, C_TEXT, true));
-        col.addView(text("Hazır Lua scriptleri", 12, C_SUB, false));
-
-        ScrollView sv = new ScrollView(act);
-        LinearLayout list = new LinearLayout(act);
-        list.setOrientation(LinearLayout.VERTICAL);
-        sv.addView(list);
-
-        for (int i = 0; i < SMenu.TOGGLES.length; i++) {
-            final int idx = i;
-            final String[] t = SMenu.TOGGLES[i];
-            LinearLayout card = card();
-            card.addView(titleDesc(t[0], t[1]), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            final TextView sw = button(toggleState[i] ? "AÇIK" : "KAPALI", toggleState[i], null);
-            sw.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    toggleState[idx] = !toggleState[idx];
-                    Native.run("S-Menu: " + t[0], toggleState[idx] ? t[2] : t[3]);
-                    showPage(2);
-                }
-            });
-            card.addView(sw);
-            list.addView(card, cardParams());
-        }
-
-        for (final String[] it : SMenu.ITEMS) {
-            LinearLayout card = card();
-            card.addView(titleDesc(it[0], it[1]), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            card.addView(button("Çalıştır", true, new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    Native.run("S-Menu: " + it[0], it[2]);
-                    toast(it[0]);
-                }
-            }));
-            list.addView(card, cardParams());
-        }
-        col.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        return col;
-    }
-
-    private static View pageSettings() {
-        LinearLayout col = column();
-        col.addView(text("Ayarlar", 20, C_TEXT, true));
-
-        TextView th = text("Tema rengi", 14, C_TEXT, true);
-        th.setPadding(0, (int) (12 * dp), 0, (int) (6 * dp));
-        col.addView(th);
-
-        LinearLayout sw = new LinearLayout(act);
-        sw.setOrientation(LinearLayout.HORIZONTAL);
-        for (final int c : THEMES) {
-            View dot = new View(act);
-            GradientDrawable g = new GradientDrawable();
-            g.setShape(GradientDrawable.OVAL);
-            g.setColor(c);
-            if (c == accent) g.setStroke((int) (3 * dp), Color.WHITE);
-            dot.setBackground(g);
-            dot.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    accent = c;
-                    prefs.edit().putInt("accent", c).apply();
-                    rebuildPanel();
-                }
-            });
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams((int) (36 * dp), (int) (36 * dp));
-            p.rightMargin = (int) (10 * dp);
-            sw.addView(dot, p);
-        }
-        col.addView(sw);
-
-        LinearLayout c1 = card();
-        c1.addView(titleDesc("Ekran kaydı", "Oyunu panel içinden kaydet"), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        c1.addView(text("Yakında", 12, C_SUB, true));
-        col.addView(c1, cardParams());
-
-        LinearLayout c2 = card();
-        c2.addView(titleDesc("Araç seçme menüsü", "Gelişmiş ve modern 3D arayüz"), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        c2.addView(text("Yakında", 12, C_SUB, true));
-        col.addView(c2, cardParams());
-
-        boolean ok = scriptsDir().canWrite();
-        TextView info = text("S-Executor 0.2  \u2022  Lua 5.4\nDepolama: " + (ok ? "yazılabilir" : "İZİN GEREKLİ (uygulama izinlerinden depolamayı aç)"),
-                12, ok ? C_SUB : 0xFFFF8A80, false);
-        info.setPadding(0, (int) (14 * dp), 0, 0);
-        col.addView(info);
-        return col;
-    }
-
-    // ------------------------------------------------------------ editor katmani
-
-    private static void openEditor(final boolean saveMode) {
-        if (editorLayer != null) return;
-        editorLayer = new FrameLayout(act);
-        editorLayer.setBackgroundColor(0xDD0B0D18);
-        editorLayer.setClickable(true);
-
-        LinearLayout box = new LinearLayout(act);
-        box.setOrientation(LinearLayout.VERTICAL);
-        int pad = (int) (14 * dp);
-        box.setPadding(pad, pad, pad, pad);
-        editorLayer.addView(box, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        box.addView(text(saveMode ? "Yeni script" : "Script editörü (geçici, kaydedilmez)", 18, C_TEXT, true));
-
-        final EditText nameEt = saveMode ? edit("Script adı (örn. para)", false) : null;
-        final EditText codeEt = edit("-- Lua kodunu buraya yapıştır", true);
-        if (!saveMode) codeEt.setText(tempCode);
-
-        LinearLayout row = new LinearLayout(act);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-
-        if (saveMode) {
-            row.addView(button("Kaydet", true, new View.OnClickListener() {
-                @Override public void onClick(View v) { saveScript(nameEt, codeEt, false); }
-            }), margins(0, 8, 8, 0));
-            row.addView(button("Kaydet ve çalıştır", true, new View.OnClickListener() {
-                @Override public void onClick(View v) { saveScript(nameEt, codeEt, true); }
-            }), margins(0, 8, 8, 0));
-            row.addView(button("Panodan yapıştır", false, new View.OnClickListener() {
-                @Override public void onClick(View v) { codeEt.setText(clipText()); }
-            }), margins(0, 8, 8, 0));
-        } else {
-            row.addView(button("Çalıştır", true, new View.OnClickListener() {
-                @Override public void onClick(View v) { runCode(codeEt.getText().toString()); }
-            }), margins(0, 8, 8, 0));
-            row.addView(button("Panodan çalıştır", true, new View.OnClickListener() {
-                @Override public void onClick(View v) { runCode(clipText()); }
-            }), margins(0, 8, 8, 0));
-            row.addView(button("Panodan yapıştır", false, new View.OnClickListener() {
-                @Override public void onClick(View v) { codeEt.setText(clipText()); }
-            }), margins(0, 8, 8, 0));
-            row.addView(button("Temizle", false, new View.OnClickListener() {
-                @Override public void onClick(View v) { codeEt.setText(""); }
-            }), margins(0, 8, 8, 0));
-        }
-        row.addView(button("Kapat", false, new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                if (!saveMode) tempCode = codeEt.getText().toString();
-                closeEditor();
-            }
-        }), margins(0, 8, 0, 0));
-
-        // butonlar ustte: klavye acilinca kapanmasin
-        HorizontalScrollerFix.add(box, row);
-        if (nameEt != null) box.addView(nameEt, margins(0, 10, 0, 0));
-        box.addView(codeEt, marginsFill(10));
-
-        root.addView(editorLayer, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-    }
-
-    private static void closeEditor() {
-        if (editorLayer == null) return;
-        try {
-            InputMethodManager imm = (InputMethodManager) act.getSystemService(Context.INPUT_METHOD_SERVICE);
-            if (imm != null) imm.hideSoftInputFromWindow(editorLayer.getWindowToken(), 0);
-        } catch (Throwable ignored) { }
-        root.removeView(editorLayer);
-        editorLayer = null;
-        if (page == 0 && panelOpen) showPage(0);
-    }
-
-    private static void runCode(String code) {
-        if (code == null || code.trim().length() == 0) {
-            toast("Kod boş");
-            return;
-        }
-        Native.run("editor", code);
-        toast("Çalıştırıldı");
-    }
-
-    private static void saveScript(EditText nameEt, EditText codeEt, boolean alsoRun) {
-        String name = nameEt.getText().toString().trim().replaceAll("[^A-Za-z0-9_\\-. ]", "_");
-        if (name.endsWith(".lua")) name = name.substring(0, name.length() - 4);
-        String code = codeEt.getText().toString();
-        if (name.length() == 0) { toast("Script adı gerekli"); return; }
-        if (code.trim().length() == 0) { toast("Kod boş"); return; }
-        File f = new File(scriptsDir(), name + ".lua");
-        try {
-            FileOutputStream out = new FileOutputStream(f);
-            out.write(code.getBytes("UTF-8"));
-            out.close();
-        } catch (Exception e) {
-            toast("Kaydedilemedi (depolama izni?): " + e.getMessage());
-            return;
-        }
-        toast("Kaydedildi: " + f.getName());
-        if (alsoRun) Native.run(name, code);
-        closeEditor();
-    }
-
-    // ------------------------------------------------------------ yardimcilar
 
     private static String clipText() {
         ClipboardManager cm = (ClipboardManager) act.getSystemService(Context.CLIPBOARD_SERVICE);
@@ -549,114 +395,595 @@ public final class UI {
         return s == null ? "" : s.toString();
     }
 
-    private static void toast(String s) {
-        Toast.makeText(act, s, Toast.LENGTH_SHORT).show();
+    private static void runCode(String name, String code) {
+        if (code == null || code.trim().length() == 0) {
+            Kit.toast("Kod boş");
+            return;
+        }
+        Native.run(name, code);
+        Kit.toast("Çalıştırıldı");
     }
 
-    private static GradientDrawable round(int color, float rDp, int stroke) {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(color);
-        g.setCornerRadius(rDp * dp);
-        if (stroke != 0) g.setStroke((int) Math.max(1, dp), stroke);
-        return g;
+    private static String cleanName(String n) {
+        String s = n.trim().replaceAll("[^A-Za-z0-9_\\-. ]", "_");
+        if (s.toLowerCase().endsWith(".lua")) s = s.substring(0, s.length() - 4);
+        return s;
     }
 
-    private static LinearLayout column() {
-        LinearLayout c = new LinearLayout(act);
-        c.setOrientation(LinearLayout.VERTICAL);
-        int p = (int) (14 * dp);
-        c.setPadding(p, p, p, p);
-        return c;
+    private static boolean saveScript(String rawName, String code) {
+        String name = cleanName(rawName);
+        if (name.length() == 0) { Kit.toast("Script adı gerekli"); return false; }
+        if (code.trim().length() == 0) { Kit.toast("Kod boş"); return false; }
+        File f = new File(scriptsDir(), name + ".lua");
+        try {
+            FileOutputStream out = new FileOutputStream(f);
+            out.write(code.getBytes("UTF-8"));
+            out.close();
+        } catch (Exception e) {
+            Kit.toast("Kaydedilemedi (depolama izni?)");
+            return false;
+        }
+        Kit.toast("Kaydedildi: " + f.getName());
+        return true;
     }
 
-    private static TextView text(String s, int sp, int color, boolean bold) {
-        TextView t = new TextView(act);
-        t.setText(s);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        t.setTextColor(color);
-        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
-        return t;
+    // ------------------------------------------------------------ ana sayfa
+
+    private static View pageHome() {
+        LinearLayout col = new LinearLayout(act);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(Kit.px(14), Kit.px(14), Kit.px(14), Kit.px(14));
+
+        LinearLayout bar = new LinearLayout(act);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackground(Kit.round(Kit.CARD, 18, 0, 0));
+        bar.setPadding(Kit.px(16), Kit.px(8), Kit.px(10), Kit.px(8));
+        bar.addView(new Icons.IconView(act, Icons.SEARCH, Kit.SUB, 0), new LinearLayout.LayoutParams(Kit.px(24), Kit.px(24)));
+        final EditText search = Kit.edit("Script ara...", false);
+        search.setBackground(null);
+        search.setText(homeFilter);
+        bar.addView(search, Kit.lpm(0, WRAP, 1f, 8, 0, 8, 0));
+        bar.addView(Kit.pill("UPLOAD", Kit.accent, Color.WHITE, new View.OnClickListener() {
+            @Override public void onClick(View v) { showUpload(); }
+        }));
+        col.addView(bar);
+
+        final LinearLayout list = new LinearLayout(act);
+        list.setOrientation(LinearLayout.VERTICAL);
+        ScrollView sv = new ScrollView(act);
+        sv.addView(list);
+        col.addView(sv, Kit.lpm(MATCH, 0, 1f, 0, 10, 0, 0));
+        fillList(list);
+
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(Editable s) {
+                homeFilter = s.toString();
+                fillList(list);
+            }
+        });
+        return col;
     }
 
-    private static TextView button(String label, boolean filled, View.OnClickListener l) {
-        TextView b = text(label, 14, filled ? Color.WHITE : C_TEXT, true);
-        b.setGravity(Gravity.CENTER);
-        int ph = (int) (14 * dp);
-        int pv = (int) (9 * dp);
-        b.setPadding(ph, pv, ph, pv);
-        b.setBackground(round(filled ? accent : C_CARD, 12, filled ? 0 : 0x33FFFFFF));
-        if (l != null) b.setOnClickListener(l);
-        return b;
+    private static void fillList(final LinearLayout list) {
+        list.removeAllViews();
+        File[] files = scriptsDir().listFiles();
+        if (files != null) {
+            Arrays.sort(files, new Comparator<File>() {
+                @Override public int compare(File a, File b) { return a.getName().compareToIgnoreCase(b.getName()); }
+            });
+        }
+        String flt = homeFilter.trim().toLowerCase();
+        int count = 0;
+        if (files != null) {
+            for (final File f : files) {
+                String fn = f.getName();
+                if (!f.isFile() || !fn.toLowerCase().endsWith(".lua")) continue;
+                String nm = fn.substring(0, fn.length() - 4);
+                if (flt.length() > 0 && !nm.toLowerCase().contains(flt)) continue;
+                count++;
+                LinearLayout r = row();
+                TextView name = Kit.text(nm, 16, Kit.TEXT, true);
+                name.setSingleLine(true);
+                name.setEllipsize(TextUtils.TruncateAt.END);
+                r.addView(name, Kit.lp(0, WRAP, 1f));
+
+                final boolean[] armed = {false};
+                final TextView del = Kit.pill("DELETE", Kit.CARD2, Kit.TEXT, null);
+                del.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        if (!armed[0]) {
+                            armed[0] = true;
+                            del.setText("EMİN MİSİN?");
+                            del.setBackground(Kit.round(Kit.DANGER, 12, 0, 0));
+                            H.postDelayed(new Runnable() {
+                                @Override public void run() {
+                                    if (armed[0]) {
+                                        armed[0] = false;
+                                        del.setText("DELETE");
+                                        del.setBackground(Kit.round(Kit.CARD2, 12, 0, 0));
+                                    }
+                                }
+                            }, 3000);
+                        } else {
+                            f.delete();
+                            fillList(list);
+                        }
+                    }
+                });
+                r.addView(del, Kit.lpm(WRAP, WRAP, 0f, 0, 0, 8, 0));
+                r.addView(Kit.pill("EXECUTE", Kit.CARD2, Kit.TEXT, new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        Native.runFile(f.getAbsolutePath());
+                        Kit.toast("Çalıştırıldı: " + f.getName());
+                    }
+                }));
+                list.addView(r, Kit.lpm(MATCH, WRAP, 0f, 0, 0, 0, 8));
+            }
+        }
+        if (count == 0) {
+            TextView t = Kit.text(flt.length() > 0 ? "Eşleşen script yok."
+                    : "Henüz script yok. UPLOAD ile ekle ya da .lua dosyalarını "
+                    + scriptsDir().getAbsolutePath() + " klasörüne at. Klasör boşsa depolama iznini kontrol et.",
+                    13, Kit.SUB, false);
+            t.setPadding(Kit.px(6), Kit.px(14), Kit.px(6), 0);
+            list.addView(t);
+        }
     }
 
-    private static LinearLayout card() {
-        LinearLayout c = new LinearLayout(act);
-        c.setOrientation(LinearLayout.HORIZONTAL);
-        c.setGravity(Gravity.CENTER_VERTICAL);
-        int p = (int) (12 * dp);
-        c.setPadding(p, p, p, p);
-        c.setBackground(round(C_CARD, 14, 0));
-        return c;
+    // ------------------------------------------------------------ UPLOAD katmani
+
+    private static FrameLayout overlay() {
+        FrameLayout o = new FrameLayout(act);
+        o.setBackgroundColor(0xB8070910);
+        o.setClickable(true);
+        int p = Kit.px(18);
+        o.setPadding(p, p, p, p);
+        root.addView(o, new FrameLayout.LayoutParams(MATCH, MATCH));
+        return o;
     }
 
-    private static LinearLayout.LayoutParams cardParams() {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        p.topMargin = (int) (8 * dp);
-        return p;
+    private static void removeOverlay(FrameLayout o) {
+        hideIme();
+        root.removeView(o);
     }
 
-    private static LinearLayout titleDesc(String title, String desc) {
-        LinearLayout c = new LinearLayout(act);
-        c.setOrientation(LinearLayout.VERTICAL);
-        c.addView(text(title, 15, C_TEXT, true));
-        if (desc != null && desc.length() > 0) c.addView(text(desc, 11, C_SUB, false));
-        return c;
+    private static void showUpload() {
+        final FrameLayout o = overlay();
+        int w = (int) Math.min(act.getResources().getDisplayMetrics().widthPixels * 0.80f, Kit.px(820));
+        LinearLayout card = card();
+        o.addView(card, new FrameLayout.LayoutParams(w, MATCH, Gravity.CENTER));
+
+        LinearLayout head = new LinearLayout(act);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(Kit.text("Script ekle", 20, Kit.TEXT, true), Kit.lp(0, WRAP, 1f));
+        Icons.IconView x = new Icons.IconView(act, Icons.CLOSE, Kit.SUB, 0);
+        x.setPadding(Kit.px(6), Kit.px(6), Kit.px(6), Kit.px(6));
+        x.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { removeOverlay(o); }
+        });
+        head.addView(x, Kit.lp(Kit.px(34), Kit.px(34), 0f));
+        card.addView(head);
+
+        final EditText nameEt = Kit.edit("Script adı", false);
+        card.addView(nameEt, Kit.lpm(MATCH, WRAP, 0f, 0, 12, 0, 0));
+        final EditText codeEt = Kit.edit("Script yaz veya yapıştır...", true);
+        card.addView(codeEt, Kit.lpm(MATCH, 0, 1f, 0, 10, 0, 0));
+
+        LinearLayout btns = new LinearLayout(act);
+        btns.setOrientation(LinearLayout.HORIZONTAL);
+        btns.addView(Kit.pill("KAYDET", Kit.accent, Color.WHITE, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (saveScript(nameEt.getText().toString(), codeEt.getText().toString())) {
+                    removeOverlay(o);
+                    if (page == 0) showPage(0);
+                }
+            }
+        }), Kit.lpm(WRAP, WRAP, 0f, 0, 0, 8, 0));
+        btns.addView(Kit.pill("PANODAN YAPIŞTIR", Kit.CARD2, Kit.TEXT, new View.OnClickListener() {
+            @Override public void onClick(View v) { codeEt.setText(clipText()); }
+        }), Kit.lpm(WRAP, WRAP, 0f, 0, 0, 8, 0));
+        btns.addView(Kit.pill("İPTAL", Kit.CARD2, Kit.TEXT, new View.OnClickListener() {
+            @Override public void onClick(View v) { removeOverlay(o); }
+        }));
+        card.addView(btns, Kit.lpm(MATCH, WRAP, 0f, 0, 12, 0, 0));
     }
 
-    private static LinearLayout.LayoutParams margins(int l, int t, int r, int b) {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        p.setMargins((int) (l * dp), (int) (t * dp), (int) (r * dp), (int) (b * dp));
-        return p;
+    private interface Callback {
+        void run(String s);
     }
 
-    private static LinearLayout.LayoutParams marginsFill(int top) {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        p.topMargin = (int) (top * dp);
-        return p;
+    private static void prompt(String title, String initial, final Callback cb) {
+        final FrameLayout o = overlay();
+        LinearLayout card = card();
+        o.addView(card, new FrameLayout.LayoutParams(Kit.px(440), WRAP, Gravity.CENTER));
+        card.addView(Kit.text(title, 18, Kit.TEXT, true));
+        final EditText et = Kit.edit("", false);
+        et.setText(initial);
+        card.addView(et, Kit.lpm(MATCH, WRAP, 0f, 0, 12, 0, 0));
+        LinearLayout btns = new LinearLayout(act);
+        btns.addView(Kit.pill("TAMAM", Kit.accent, Color.WHITE, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                String s = et.getText().toString();
+                removeOverlay(o);
+                cb.run(s);
+            }
+        }), Kit.lpm(WRAP, WRAP, 0f, 0, 0, 8, 0));
+        btns.addView(Kit.pill("İPTAL", Kit.CARD2, Kit.TEXT, new View.OnClickListener() {
+            @Override public void onClick(View v) { removeOverlay(o); }
+        }));
+        card.addView(btns, Kit.lpm(MATCH, WRAP, 0f, 0, 12, 0, 0));
     }
 
-    private static EditText edit(String hint, boolean multi) {
-        EditText e = new EditText(act);
-        e.setHint(hint);
-        e.setHintTextColor(C_SUB);
-        e.setTextColor(C_TEXT);
-        e.setTypeface(Typeface.MONOSPACE);
-        e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        e.setBackground(round(C_CARD, 12, 0x22FFFFFF));
-        int p = (int) (10 * dp);
-        e.setPadding(p, p, p, p);
-        e.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_FULLSCREEN);
-        if (multi) {
-            e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                    | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-            e.setGravity(Gravity.TOP | Gravity.START);
+    // ------------------------------------------------------------ editor (gecici)
+
+    private static View pageEditor() {
+        final FrameLayout page = new FrameLayout(act);
+        LinearLayout rowL = new LinearLayout(act);
+        rowL.setOrientation(LinearLayout.HORIZONTAL);
+        rowL.setPadding(Kit.px(14), Kit.px(14), Kit.px(14), Kit.px(14));
+        page.addView(rowL, new FrameLayout.LayoutParams(MATCH, MATCH));
+
+        // sol kolon: durum + S-Mod
+        LinearLayout left = new LinearLayout(act);
+        left.setOrientation(LinearLayout.VERTICAL);
+        rowL.addView(left, Kit.lpm(0, MATCH, 0.85f, 0, 0, 12, 0));
+
+        LinearLayout status = card();
+        status.addView(Kit.text("Durum", 22, Kit.TEXT, true));
+        status.addView(Kit.text("Oyun ve motor bilgisi", 14, Kit.SUB, false));
+        LinearLayout chips = new LinearLayout(act);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        chips.setGravity(Gravity.CENTER);
+        chips.setBackground(Kit.round(0xFF1A1D2B, 14, 0, 0));
+        chips.setPadding(Kit.px(8), Kit.px(12), Kit.px(8), Kit.px(12));
+        stFps = Kit.text("-- FPS", 13, Kit.accent, false);
+        stTasks = Kit.text("0 görev", 13, Kit.accent, false);
+        TextView lua = Kit.text("Lua 5.4", 13, Kit.accent, false);
+        chips.addView(stFps, Kit.lp(0, WRAP, 1f));
+        chips.addView(stTasks, Kit.lp(0, WRAP, 1f));
+        chips.addView(lua, Kit.lp(0, WRAP, 1f));
+        for (int i = 0; i < chips.getChildCount(); i++) ((TextView) chips.getChildAt(i)).setGravity(Gravity.CENTER);
+        status.addView(chips, Kit.lpm(MATCH, WRAP, 0f, 0, 14, 0, 0));
+        left.addView(status, Kit.lpm(MATCH, WRAP, 0f, 0, 0, 0, 12));
+
+        LinearLayout mod = card();
+        mod.addView(Kit.text("S-Mod'u dene!", 20, Kit.TEXT, true));
+        LinearLayout inner = new LinearLayout(act);
+        inner.setOrientation(LinearLayout.VERTICAL);
+        inner.setBackground(Kit.round(0xFF1A1D2B, 12, 0, 0));
+        inner.setPadding(Kit.px(14), Kit.px(14), Kit.px(14), Kit.px(14));
+        inner.addView(Kit.text("S-MOD", 15, Kit.TEXT, true));
+        inner.addView(Kit.text("Lua arayüzü: ölümsüzlük, silah, araç, uçuş ve daha fazlası. Dokun, ekranda pencere açılsın.",
+                13, Kit.SUB, false));
+        inner.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Native.runBuiltin("smod");
+                Kit.toast("S-Mod açıldı");
+            }
+        });
+        mod.addView(inner, Kit.lpm(MATCH, WRAP, 0f, 0, 12, 0, 0));
+        left.addView(mod, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        // sag: editor karti
+        LinearLayout ed = card();
+        ed.setPadding(Kit.px(12), Kit.px(12), Kit.px(12), Kit.px(12));
+        rowL.addView(ed, Kit.lp(0, MATCH, 2f));
+
+        LinearLayout top = new LinearLayout(act);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        HorizontalScrollView hs = new HorizontalScrollView(act);
+        hs.setHorizontalScrollBarEnabled(false);
+        tabBar = new LinearLayout(act);
+        tabBar.setOrientation(LinearLayout.HORIZONTAL);
+        tabBar.setGravity(Gravity.CENTER_VERTICAL);
+        hs.addView(tabBar);
+        top.addView(hs, Kit.lp(0, WRAP, 1f));
+
+        final LinearLayout menu = new LinearLayout(act);
+        menu.setOrientation(LinearLayout.VERTICAL);
+        menu.setBackground(Kit.round(0xFF262A3D, 14, Kit.LINE, 1));
+        menu.setPadding(Kit.px(6), Kit.px(6), Kit.px(6), Kit.px(6));
+        menu.setVisibility(View.GONE);
+        menuItem(menu, "Panodan yapıştır", new Runnable() {
+            @Override public void run() { if (edEt != null) edEt.setText(clipText()); }
+        });
+        menuItem(menu, "Scripts'e kaydet", new Runnable() {
+            @Override public void run() {
+                Tab t = tabs.get(tabCur);
+                if (saveScript(t.name, t.code)) { }
+            }
+        });
+        menuItem(menu, "Sekmeyi yeniden adlandır", new Runnable() {
+            @Override public void run() {
+                prompt("Sekme adı", tabs.get(tabCur).name, new Callback() {
+                    @Override public void run(String s) {
+                        String n = s.trim();
+                        if (n.length() == 0) return;
+                        if (!n.toLowerCase().endsWith(".lua")) n += ".lua";
+                        tabs.get(tabCur).name = n;
+                        renderTabs();
+                    }
+                });
+            }
+        });
+        Icons.IconView dots = new Icons.IconView(act, Icons.DOTS, Kit.SUB, 0);
+        dots.setPadding(Kit.px(10), Kit.px(8), Kit.px(10), Kit.px(8));
+        dots.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                menu.setVisibility(menu.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+            }
+        });
+        top.addView(dots, Kit.lp(Kit.px(42), Kit.px(40), 0f));
+        ed.addView(top);
+
+        View div = new View(act);
+        div.setBackgroundColor(Kit.LINE);
+        ed.addView(div, Kit.lpm(MATCH, 1, 0f, 0, 8, 0, 8));
+
+        edEt = Kit.edit("-- Lua kodu", true);
+        edEt.setBackground(null);
+        ed.addView(edEt, Kit.lp(MATCH, 0, 1f));
+        edEt.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(Editable s) {
+                if (!edLoading && tabCur < tabs.size()) tabs.get(tabCur).code = s.toString();
+            }
+        });
+
+        LinearLayout btns = new LinearLayout(act);
+        btns.setOrientation(LinearLayout.HORIZONTAL);
+        btns.addView(Kit.outlined("EXECUTE", Kit.accent, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Tab t = tabs.get(tabCur);
+                runCode(t.name, edEt.getText().toString());
+            }
+        }), Kit.lpm(0, WRAP, 1f, 0, 0, 8, 0));
+        btns.addView(Kit.outlined("CLEAR", 0xFF3A3F57, new View.OnClickListener() {
+            @Override public void onClick(View v) { edEt.setText(""); }
+        }), Kit.lpm(0, WRAP, 1f, 0, 0, 8, 0));
+        btns.addView(Kit.outlined("EXECUTE CLIPBOARD", 0xFF3A3F57, new View.OnClickListener() {
+            @Override public void onClick(View v) { runCode("pano", clipText()); }
+        }), Kit.lp(0, WRAP, 1.7f));
+        ed.addView(btns, Kit.lpm(MATCH, WRAP, 0f, 0, 10, 0, 0));
+
+        FrameLayout.LayoutParams mp = new FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP | Gravity.END);
+        mp.setMargins(0, Kit.px(62), Kit.px(26), 0);
+        page.addView(menu, mp);
+
+        renderTabs();
+        loadEditor();
+        return page;
+    }
+
+    private static void menuItem(final LinearLayout menu, String label, final Runnable action) {
+        TextView t = Kit.text(label, 14, Kit.TEXT, true);
+        t.setPadding(Kit.px(14), Kit.px(10), Kit.px(18), Kit.px(10));
+        t.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                menu.setVisibility(View.GONE);
+                action.run();
+            }
+        });
+        menu.addView(t);
+    }
+
+    private static void loadEditor() {
+        if (edEt == null) return;
+        edLoading = true;
+        edEt.setText(tabs.get(tabCur).code);
+        edLoading = false;
+    }
+
+    private static void renderTabs() {
+        if (tabBar == null) return;
+        tabBar.removeAllViews();
+        for (int i = 0; i < tabs.size(); i++) {
+            final int idx = i;
+            boolean sel = i == tabCur;
+            LinearLayout chip = new LinearLayout(act);
+            chip.setOrientation(LinearLayout.HORIZONTAL);
+            chip.setGravity(Gravity.CENTER_VERTICAL);
+            chip.setBackground(Kit.round(sel ? Kit.CARD2 : 0x00000000, 12, 0, 0));
+            chip.setPadding(Kit.px(14), Kit.px(8), Kit.px(8), Kit.px(8));
+            chip.addView(Kit.text(tabs.get(i).name, 14, sel ? Kit.TEXT : Kit.SUB, true));
+            Icons.IconView x = new Icons.IconView(act, Icons.CLOSE, Kit.SUB, 0);
+            x.setPadding(Kit.px(3), Kit.px(3), Kit.px(3), Kit.px(3));
+            x.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { closeTab(idx); }
+            });
+            chip.addView(x, Kit.lpm(Kit.px(22), Kit.px(22), 0f, 8, 0, 0, 0));
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    tabCur = idx;
+                    loadEditor();
+                    renderTabs();
+                }
+            });
+            tabBar.addView(chip, Kit.lpm(WRAP, WRAP, 0f, 0, 0, 6, 0));
+        }
+        FrameLayout plus = new FrameLayout(act);
+        plus.setBackground(Kit.round(Kit.CARD2, 12, 0, 0));
+        Icons.IconView pi = new Icons.IconView(act, Icons.PLUS, Kit.TEXT, 0);
+        pi.setPadding(Kit.px(9), Kit.px(9), Kit.px(9), Kit.px(9));
+        plus.addView(pi, new FrameLayout.LayoutParams(MATCH, MATCH));
+        plus.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                tabs.add(new Tab("script" + (nextTab++) + ".lua", ""));
+                tabCur = tabs.size() - 1;
+                loadEditor();
+                renderTabs();
+            }
+        });
+        tabBar.addView(plus, Kit.lp(Kit.px(36), Kit.px(36), 0f));
+    }
+
+    private static void closeTab(int idx) {
+        if (tabs.size() <= 1) {
+            tabs.get(0).code = "";
         } else {
-            e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-            e.setSingleLine(true);
+            tabs.remove(idx);
+            if (tabCur >= tabs.size()) tabCur = tabs.size() - 1;
+            else if (idx < tabCur) tabCur--;
         }
-        return e;
+        loadEditor();
+        renderTabs();
     }
 
-    /** Buton satirini sigmazsa yatay kaydirilabilir hale getirir. */
-    private static final class HorizontalScrollerFix {
-        static void add(LinearLayout box, LinearLayout row) {
-            android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(act);
-            hs.setHorizontalScrollBarEnabled(false);
-            hs.addView(row);
-            box.addView(hs, margins(0, 0, 0, 0));
+    // ------------------------------------------------------------ S-Menu
+
+    private static View pageSMenu() {
+        LinearLayout col = new LinearLayout(act);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(Kit.px(14), Kit.px(14), Kit.px(14), Kit.px(14));
+        col.addView(Kit.text("S-Menu", 22, Kit.TEXT, true));
+        col.addView(Kit.text("Hazır Lua scriptleri. Daha fazlası için Editör sayfasındaki S-Mod kartına bak.", 12, Kit.SUB, false));
+
+        ScrollView sv = new ScrollView(act);
+        LinearLayout list = new LinearLayout(act);
+        list.setOrientation(LinearLayout.VERTICAL);
+        sv.addView(list);
+
+        for (int i = 0; i < SMenu.TOGGLES.length; i++) {
+            final int idx = i;
+            final String[] t = SMenu.TOGGLES[i];
+            LinearLayout r = row();
+            r.addView(titleDesc(t[0], t[1]), Kit.lp(0, WRAP, 1f));
+            r.addView(Kit.pill(toggleState[i] ? "AÇIK" : "KAPALI",
+                    toggleState[i] ? Kit.accent : Kit.CARD2, toggleState[i] ? Color.WHITE : Kit.TEXT,
+                    new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            toggleState[idx] = !toggleState[idx];
+                            Native.run("S-Menu: " + t[0], toggleState[idx] ? t[2] : t[3]);
+                            showPage(2);
+                        }
+                    }));
+            list.addView(r, Kit.lpm(MATCH, WRAP, 0f, 0, 0, 0, 8));
         }
+        for (final String[] it : SMenu.ITEMS) {
+            LinearLayout r = row();
+            r.addView(titleDesc(it[0], it[1]), Kit.lp(0, WRAP, 1f));
+            r.addView(Kit.pill("EXECUTE", Kit.CARD2, Kit.TEXT, new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    Native.run("S-Menu: " + it[0], it[2]);
+                    Kit.toast(it[0]);
+                }
+            }));
+            list.addView(r, Kit.lpm(MATCH, WRAP, 0f, 0, 0, 0, 8));
+        }
+        col.addView(sv, Kit.lpm(MATCH, 0, 1f, 0, 10, 0, 0));
+        return col;
+    }
+
+    // ------------------------------------------------------------ konsol
+
+    private static View pageConsole() {
+        LinearLayout col = new LinearLayout(act);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(Kit.px(14), Kit.px(14), Kit.px(14), Kit.px(14));
+
+        LinearLayout head = new LinearLayout(act);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(Kit.text("Konsol", 22, Kit.TEXT, true), Kit.lp(0, WRAP, 1f));
+        head.addView(Kit.pill("CLEAR", Kit.CARD2, Kit.TEXT, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Native.clearLog();
+                lastLog = "";
+                if (consoleTv != null) consoleTv.setText("");
+            }
+        }));
+        col.addView(head);
+
+        LinearLayout box = card();
+        consoleSv = new ScrollView(act);
+        consoleTv = Kit.text("", 12, 0xFFC9CEE6, false);
+        consoleTv.setTypeface(android.graphics.Typeface.MONOSPACE);
+        consoleTv.setTextIsSelectable(true);
+        consoleSv.addView(consoleTv);
+        box.addView(consoleSv, new LinearLayout.LayoutParams(MATCH, MATCH));
+        col.addView(box, Kit.lpm(MATCH, 0, 1f, 0, 10, 0, 0));
+        lastLog = "";
+        slowTickConsoleNow();
+        return col;
+    }
+
+    private static void slowTickConsoleNow() {
+        if (consoleTv == null) return;
+        String log = Native.getLog();
+        lastLog = log;
+        consoleTv.setText(log);
+        consoleSv.post(new Runnable() {
+            @Override public void run() { consoleSv.fullScroll(View.FOCUS_DOWN); }
+        });
+    }
+
+    // ------------------------------------------------------------ ayarlar
+
+    private static View pageSettings() {
+        LinearLayout col = new LinearLayout(act);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(Kit.px(14), Kit.px(14), Kit.px(14), Kit.px(14));
+        col.addView(Kit.text("Ayarlar", 22, Kit.TEXT, true));
+
+        ScrollView sv = new ScrollView(act);
+        LinearLayout list = new LinearLayout(act);
+        list.setOrientation(LinearLayout.VERTICAL);
+        sv.addView(list);
+
+        LinearLayout theme = card();
+        theme.addView(Kit.text("Tema rengi", 16, Kit.TEXT, true));
+        LinearLayout sw = new LinearLayout(act);
+        sw.setOrientation(LinearLayout.HORIZONTAL);
+        for (final int c : THEMES) {
+            View dot = new View(act);
+            GradientDrawable g = new GradientDrawable();
+            g.setShape(GradientDrawable.OVAL);
+            g.setColor(c);
+            if (c == Kit.accent) g.setStroke(Kit.px(3), Color.WHITE);
+            dot.setBackground(g);
+            dot.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    Kit.accent = c;
+                    prefs.edit().putInt("accent", c).apply();
+                    rebuildPanel();
+                }
+            });
+            sw.addView(dot, Kit.lpm(Kit.px(38), Kit.px(38), 0f, 0, 0, 12, 0));
+        }
+        theme.addView(sw, Kit.lpm(MATCH, WRAP, 0f, 0, 12, 0, 0));
+        list.addView(theme, Kit.lpm(MATCH, WRAP, 0f, 0, 12, 0, 0));
+
+        LinearLayout win = row();
+        win.addView(titleDesc("Lua pencereleri", "Ekrandaki tüm Lua arayüz pencerelerini kapat"), Kit.lp(0, WRAP, 1f));
+        win.addView(Kit.pill("KAPAT", Kit.CARD2, Kit.TEXT, new View.OnClickListener() {
+            @Override public void onClick(View v) { LuaUi.closeAll(); }
+        }));
+        list.addView(win, Kit.lpm(MATCH, WRAP, 0f, 0, 10, 0, 0));
+
+        LinearLayout c1 = row();
+        c1.addView(titleDesc("Ekran kaydı", "Oyunu panel içinden kaydet"), Kit.lp(0, WRAP, 1f));
+        c1.addView(Kit.text("Yakında", 12, Kit.SUB, true));
+        list.addView(c1, Kit.lpm(MATCH, WRAP, 0f, 0, 10, 0, 0));
+
+        LinearLayout c2 = row();
+        c2.addView(titleDesc("Araç seçme menüsü", "Gelişmiş ve modern 3D arayüz"), Kit.lp(0, WRAP, 1f));
+        c2.addView(Kit.text("Yakında", 12, Kit.SUB, true));
+        list.addView(c2, Kit.lpm(MATCH, WRAP, 0f, 0, 10, 0, 0));
+
+        boolean ok = scriptsDir().canWrite();
+        TextView info = Kit.text("S-Executor 0.3  \u2022  Lua 5.4\nKlasör: " + scriptsDir().getParent()
+                + "\nDepolama: " + (ok ? "yazılabilir" : "İZİN GEREKLİ (uygulama izinlerinden depolamayı aç)"),
+                12, ok ? Kit.SUB : 0xFFFF8A80, false);
+        info.setPadding(Kit.px(4), Kit.px(14), 0, 0);
+        list.addView(info);
+
+        col.addView(sv, Kit.lpm(MATCH, 0, 1f, 0, 10, 0, 0));
+        return col;
     }
 }

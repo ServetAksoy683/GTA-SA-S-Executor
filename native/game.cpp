@@ -14,6 +14,10 @@ typedef int (*GiveWeapon_t)(void*, int, unsigned, bool);
 typedef void (*SetAmmo_t)(void*, int, unsigned);
 typedef void (*VoidFn_t)();
 typedef void (*VehicleCheat_t)(int);
+typedef void (*RequestModel_t)(int, int);
+typedef float* (*FindPlayerSpeed_t)(int);
+typedef void (*FindPlayerCoors_t)(float*, int);   // CVector sret: r0 = cikis, r1 = playerId
+typedef float (*FindPlayerHeading_t)(int);
 
 FindPlayerPed_t pFindPlayerPed = nullptr;
 SetWanted_t     pSetWanted     = nullptr;
@@ -21,7 +25,22 @@ GiveWeapon_t    pGiveWeapon    = nullptr;
 SetAmmo_t       pSetAmmo       = nullptr;
 VehicleCheat_t  pVehicleCheat  = nullptr;
 VoidFn_t        pMoneyCheat    = nullptr;
+VoidFn_t        pLoadRequested = nullptr;   // CStreaming::LoadRequestedModels
+VoidFn_t        pFlushChannels = nullptr;   // CStreaming::FlushChannels
+RequestModel_t  pRequestModel  = nullptr;
+FindPlayerSpeed_t   pPlayerSpeed   = nullptr;
+FindPlayerCoors_t   pPlayerCoors   = nullptr;
+FindPlayerHeading_t pPlayerHeading = nullptr;
 void*           g_gameProcess  = nullptr;
+
+// Silah tipi -> model id. Model yuklu degilken silah verilirse elde gorunmez ve atesle oyun coker.
+const short kWeaponModel[47] = {
+  0, 331, 333, 334, 335, 336, 337, 338, 339, 341,   // 0-9
+  321, 322, 323, 324, 325, 326, 342, 343, 344, 0,   // 10-19
+  0, 0, 346, 347, 348, 349, 350, 351, 352, 353,     // 20-29
+  355, 356, 372, 357, 358, 359, 360, 361, 362, 363, // 30-39
+  364, 365, 366, 367, 368, 369, 371                 // 40-46
+};
 
 void* sym(const char* name) {
   void* p = dlsym(g_lib, name);
@@ -52,6 +71,12 @@ const CheatDef kCheats[] = {
   {"slowTime",          "_ZN6CCheat13SlowTimeCheatEv"},
   {"mayhem",            "_ZN6CCheat11MayhemCheatEv"},
   {"godToggle",         "_ZN6CCheat25TogglePlayerInvincibilityEv"},
+  {"jetpack",           "_ZN6CCheat12JetpackCheatEv"},
+  {"parachute",         "_ZN6CCheat14ParachuteCheatEv"},
+  {"fastTime",          "_ZN6CCheat13FastTimeCheatEv"},
+  {"rainy",             "_ZN6CCheat17RainyWeatherCheatEv"},
+  {"midnight",          "_ZN6CCheat13MidnightCheatEv"},
+  {"sandstorm",         "_ZN6CCheat14SandstormCheatEv"},
 };
 const int kCheatN = (int)(sizeof(kCheats) / sizeof(kCheats[0]));
 
@@ -72,6 +97,12 @@ bool init() {
   pSetAmmo       = (SetAmmo_t)sym("_ZN4CPed7SetAmmoE11eWeaponTypej");
   pVehicleCheat  = (VehicleCheat_t)sym("_ZN6CCheat12VehicleCheatEi");
   pMoneyCheat    = (VoidFn_t)sym("_ZN6CCheat22MoneyArmourHealthCheatEv");
+  pRequestModel  = (RequestModel_t)sym("_ZN10CStreaming12RequestModelEii");
+  pLoadRequested = (VoidFn_t)sym("_ZN10CStreaming19LoadRequestedModelsEv");
+  pFlushChannels = (VoidFn_t)sym("_ZN10CStreaming13FlushChannelsEv");
+  pPlayerSpeed   = (FindPlayerSpeed_t)sym("_Z15FindPlayerSpeedi");
+  pPlayerCoors   = (FindPlayerCoors_t)sym("_Z15FindPlayerCoorsi");
+  pPlayerHeading = (FindPlayerHeading_t)sym("_Z17FindPlayerHeadingi");
   g_gameProcess  = sym("_ZN5CGame7ProcessEv");
 
   g_resolved = (g_gameProcess && pFindPlayerPed);
@@ -94,6 +125,13 @@ bool setWanted(int level) {
 bool giveWeapon(int id, unsigned ammo) {
   void* p = playerPed();
   if (!p || !pGiveWeapon || id < 1 || id > 46) return false;
+  int model = kWeaponModel[id];
+  if (model > 0 && pRequestModel) {
+    // Modeli iste, yuklenmesini bekle ve bellekte tut (GAME_REQUIRED = 2); sonra silahi ver.
+    pRequestModel(model, 2);
+    if (pLoadRequested) pLoadRequested();
+    if (pFlushChannels) pFlushChannels();
+  }
   pGiveWeapon(p, id, ammo, false);
   return true;
 }
@@ -116,6 +154,34 @@ bool addMoney(long amount) {
 bool spawnCar(int model) {
   if (!playerReady() || !pVehicleCheat || model < 400 || model > 611) return false;
   pVehicleCheat(model);
+  return true;
+}
+
+bool getSpeed(float out[3]) {
+  if (!playerReady() || !pPlayerSpeed) return false;
+  float* v = pPlayerSpeed(-1);
+  if (!v) return false;
+  out[0] = v[0]; out[1] = v[1]; out[2] = v[2];
+  return true;
+}
+
+bool setSpeed(float x, float y, float z) {
+  if (!playerReady() || !pPlayerSpeed) return false;
+  float* v = pPlayerSpeed(-1);
+  if (!v) return false;
+  v[0] = x; v[1] = y; v[2] = z;
+  return true;
+}
+
+bool getPos(float out[3]) {
+  if (!playerReady() || !pPlayerCoors) return false;
+  pPlayerCoors(out, -1);
+  return true;
+}
+
+bool getHeading(float* h) {
+  if (!playerReady() || !pPlayerHeading) return false;
+  *h = pPlayerHeading(-1);
   return true;
 }
 

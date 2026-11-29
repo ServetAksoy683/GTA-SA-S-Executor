@@ -52,6 +52,32 @@ std::string jstr(JNIEnv* env, jstring s) {
   return r;
 }
 
+// JNI NewStringUTF gecersiz/4 baytlik UTF-8'de cokebilir: gecersiz dizileri '?' yap.
+std::string sanitizeUtf8(const std::string& in) {
+  std::string out;
+  size_t i = 0, n = in.size();
+  while (i < n) {
+    unsigned char c = (unsigned char)in[i];
+    if (c < 0x80) { out += (char)c; ++i; continue; }
+    size_t len = 0;
+    if ((c & 0xE0) == 0xC0 && c >= 0xC2) len = 2;
+    else if ((c & 0xF0) == 0xE0) len = 3;
+    if (len && i + len <= n) {
+      bool ok = true;
+      for (size_t k = 1; k < len; ++k) if (((unsigned char)in[i + k] & 0xC0) != 0x80) ok = false;
+      if (ok) { out.append(in, i, len); i += len; continue; }
+    }
+    out += '?';
+    ++i;
+    while (i < n && (((unsigned char)in[i]) & 0xC0) == 0x80) ++i;   // 4 baytlik dizinin devami
+  }
+  return out;
+}
+
+jstring newJstr(JNIEnv* env, const std::string& s) {
+  return env->NewStringUTF(sanitizeUtf8(s).c_str());
+}
+
 JavaVM* findVm() {
   typedef jint (*GetVMs_t)(JavaVM**, jsize, jsize*);
   JavaVM* vm = nullptr;
@@ -98,7 +124,27 @@ void JNICALL n_runFile(JNIEnv* env, jclass, jstring path) {
   lua_engine::runFile(jstr(env, path));
 }
 jstring JNICALL n_baseDir(JNIEnv* env, jclass) {
-  return env->NewStringUTF(lua_engine::baseDir().c_str());
+  return newJstr(env, lua_engine::baseDir());
+}
+jstring JNICALL n_pollUi(JNIEnv* env, jclass) {
+  std::string f;
+  if (!lua_engine::pollUi(f)) return nullptr;
+  return newJstr(env, f);
+}
+void JNICALL n_uiEvent(JNIEnv* env, jclass, jstring kind, jstring id, jstring val) {
+  lua_engine::uiEvent(jstr(env, kind), jstr(env, id), jstr(env, val));
+}
+jstring JNICALL n_getLog(JNIEnv* env, jclass) {
+  return newJstr(env, slog::tail());
+}
+void JNICALL n_clearLog(JNIEnv*, jclass) {
+  slog::clearTail();
+}
+jstring JNICALL n_stats(JNIEnv* env, jclass) {
+  return newJstr(env, lua_engine::stats());
+}
+void JNICALL n_runBuiltin(JNIEnv* env, jclass, jstring name) {
+  lua_engine::runBuiltin(jstr(env, name));
 }
 void JNICALL n_log(JNIEnv* env, jclass, jstring msg) {
   LOGI("[ui] %s", jstr(env, msg).c_str());
@@ -155,8 +201,14 @@ bool loadAndStart(JNIEnv* env, jobject activity) {
       {(char*)"runFile", (char*)"(Ljava/lang/String;)V", (void*)n_runFile},
       {(char*)"baseDir", (char*)"()Ljava/lang/String;", (void*)n_baseDir},
       {(char*)"log", (char*)"(Ljava/lang/String;)V", (void*)n_log},
+      {(char*)"pollUi", (char*)"()Ljava/lang/String;", (void*)n_pollUi},
+      {(char*)"uiEvent", (char*)"(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", (void*)n_uiEvent},
+      {(char*)"getLog", (char*)"()Ljava/lang/String;", (void*)n_getLog},
+      {(char*)"clearLog", (char*)"()V", (void*)n_clearLog},
+      {(char*)"stats", (char*)"()Ljava/lang/String;", (void*)n_stats},
+      {(char*)"runBuiltin", (char*)"(Ljava/lang/String;)V", (void*)n_runBuiltin},
   };
-  if (env->RegisterNatives(nativeCls, methods, 4) != 0) { checkEx(env, "RegisterNatives"); return false; }
+  if (env->RegisterNatives(nativeCls, methods, 10) != 0) { checkEx(env, "RegisterNatives"); return false; }
 
   jstring nUi = env->NewStringUTF("com.sexecutor.UI");
   jclass uiCls = (jclass)env->CallObjectMethod(loader, mLoad, nUi);

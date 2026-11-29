@@ -10,6 +10,8 @@ final class SMenu {
         {"Para +1.000.000", "250.000'lik adımlarla, can ve zırh da dolar", "addMoney(1000000)"},
         {"Can ve zırh doldur", "Hile: para + can + zırh", "cheat('moneyArmourHealth')"},
         {"Ölümsüzlük aç/kapat", "Oyunun kendi hilesi", "cheat('godToggle')"},
+        {"Jetpack", "Oyunun kendi hilesi", "cheat('jetpack')"},
+        {"Paraşüt", "", "cheat('parachute')"},
         {"Araç: Infernus", "Oyuncunun yanında çıkar", "spawnCar(411)"},
         {"Araç: Banshee", "", "spawnCar(429)"},
         {"Araç: Sultan", "", "spawnCar(560)"},
@@ -18,8 +20,10 @@ final class SMenu {
         {"Araç: NRG-500", "Motosiklet", "spawnCar(522)"},
         {"Araç: Rhino", "Tank", "spawnCar(432)"},
         {"Hava: güneşli", "", "cheat('sunny')"},
+        {"Hava: yağmurlu", "", "cheat('rainy')"},
         {"Hava: fırtına", "", "cheat('storm')"},
         {"Hava: sisli", "", "cheat('foggy')"},
+        {"Gece yarısı", "", "cheat('midnight')"},
     };
 
     /** {baslik, aciklama, acKodu, kapatKodu} */

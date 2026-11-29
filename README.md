@@ -48,14 +48,27 @@ Derleme GitHub Actions'ta yapilir: Actions sekmesi -> build -> Artifacts -> libs
 APK'ya ekleme adimlari: `docs/APK_YAMA.md`
 
 
-## Faz 2: arayuz
-Oyun acilinca ekranda kayan **S** butonu cikar (surukleyebilirsin). Dokununca sagdan panel acilir,
-oyun durmaz. Sag kenardaki ikonlar: Ana Sayfa, Editor (gecici, kaydedilmez), S-Menu, Ayarlar, Cikis.
-- **Ana Sayfa:** scripts/ klasorundeki scriptler, "+ Script ekle" ile ad verip yapistir, Calistir, Sil (basili tut)
-- **Editor:** kodu yapistir, Calistir / Panodan calistir. Oyundan cikinca silinir.
-- **S-Menu:** hazir scriptler (aranma, silah, para, arac, hava...) ve acik/kapali dugmeler
-- **Ayarlar:** tema rengi
+## Arayuz (Faz 2b)
+Oyunda kayan **S** butonu (surukle, dokun = panel ac/kapat). Panel sagdan acilir, oyun durmaz.
+Sag cubuktaki cizilmis ikonlar: Ana Sayfa, Editor, S-Menu, Konsol, Ayarlar, Cikis.
+- **Ana Sayfa:** arama cubugu + UPLOAD (script adi + kod + KAYDET), liste: DELETE (iki dokunus) / EXECUTE
+- **Editor:** ustte sekmeler (+ ile yeni, x ile kapat, ⋮ menu), EXECUTE / CLEAR / EXECUTE CLIPBOARD.
+  Sol kartta durum (FPS, gorev) ve **S-Mod** karti: dokununca Lua arayuz penceresi acilir.
+  Sekmeler oyundan cikinca silinir, kaydedilmez ("Scripts'e kaydet" haric).
+- **S-Menu:** hazir scriptler. **Konsol:** print ve hata ciktilari. **Ayarlar:** tema rengi.
 
-Arayuz Java ile yazildi (`java/com/sexecutor`), CI'da `scripts/build_ui.sh` ile dex'e derlenir ve
-`libsexecutor.so` icine gomulur. Ek dosya yok: `.so` oyunda dex'i `code_cache`'e yazip DexClassLoader ile yukler.
-APK'ya yine sadece `libplugin_sexecutor.so` eklenir.
+## Lua arayuz API (anlik / immediate-mode)
+Script `on_frame()` tanimlar (veya `register_frame("ad", fn)`), her karede cagrilir:
+
+    ui_begin_window(baslik) -> bool   (kapatildiysa false)
+    ui_text(s)  ui_header(s)  ui_separator()
+    ui_checkbox(etiket, deger) -> yeni_deger
+    ui_button(etiket) -> bool         (o karede basildiysa true)
+    ui_slider(etiket, deger, min, max) -> yeni_deger
+    ui_end_window()
+    ui_window_closed(baslik) -> bool  (X ile kapatildi mi)
+
+Ornek: `lua/08_ui_demo.lua`. Pencereler suruklenir, kucultulur, X ile kapatilir.
+
+Ek oyun API: `getSpeed()`, `setSpeed(x,y,z)`, `getPos()`, `getHeading()` (ucus / hiz icin).
+Java arayuz `java/com/sexecutor`, CI'da `scripts/build_ui.sh` ile derlenip .so icine gomulur.

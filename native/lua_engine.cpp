@@ -1,6 +1,7 @@
 #include "lua_engine.h"
 #include "game.h"
 #include "log.h"
+#include "builtin_lua.h"
 
 extern "C" {
 #include "lua.h"
@@ -9,6 +10,9 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <atomic>
+#include <cstdlib>
+#include <map>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -44,6 +48,27 @@ std::set<int> g_weapons;          // giveWeapon ile verilenler (sinirsiz mermi i
 bool g_autorunDone = false;
 bool g_runFilesOff = false;
 double g_nextPoll = 0, g_nextWanted = 0, g_nextAmmo = 0, g_nextInit = 0;
+
+// ---- anlik (immediate-mode) arayuz: Lua -> kare metni -> Java ----
+std::mutex g_uiMu;
+std::set<std::string> g_clicks;            // basilan dugmeler (id)
+std::map<std::string, bool> g_checks;      // Java'dan gelen yeni checkbox degerleri
+std::map<std::string, double> g_sliders;   // Java'dan gelen yeni slider degerleri
+std::set<std::string> g_closedWins;        // X ile kapatilan pencereler
+std::string g_uiFrame;                     // yayinlanan son kare
+bool g_uiDirty = false;
+std::string g_frameBuf;                    // olusturulan kare
+bool g_inFrame = false, g_inWin = false;
+std::string g_winTitle;
+int g_ordB = 0, g_ordC = 0, g_ordS = 0;
+
+struct FrameCb { std::string name; int ref; bool dead; };
+std::vector<FrameCb> g_frameCbs;
+
+std::atomic<int> g_fps{0};
+std::atomic<int> g_taskCount{0};
+int g_ticks = 0;
+double g_fpsNext = 0;
 
 const int kInstrLimit = 5000000;  // wait() olmadan sonsuz donguye karsi koruma
 
@@ -94,6 +119,7 @@ void startChunk(const std::string& code, const std::string& name) {
     return;
   }
   g_tasks.push_back({co, ref, 0.0, name, false});
+  { std::lock_guard<std::mutex> l(g_uiMu); g_closedWins.clear(); }   // yeniden calistirinca pencereler geri gelir
   LOGI("[lua] basladi: %s", name.c_str());
 }
 
@@ -216,6 +242,196 @@ int l_cheats(lua_State* S) {
   return 1;
 }
 
+int l_getSpeed(lua_State* S) {
+  float v[3];
+  if (!game::getSpeed(v)) { lua_pushnumber(S, 0); lua_pushnumber(S, 0); lua_pushnumber(S, 0); return 3; }
+  lua_pushnumber(S, v[0]); lua_pushnumber(S, v[1]); lua_pushnumber(S, v[2]);
+  return 3;
+}
+
+int l_setSpeed(lua_State* S) {
+  float x = (float)luaL_checknumber(S, 1);
+  float y = (float)luaL_checknumber(S, 2);
+  float z = (float)luaL_checknumber(S, 3);
+  lua_pushboolean(S, game::setSpeed(x, y, z));
+  return 1;
+}
+
+int l_getPos(lua_State* S) {
+  float v[3] = {0, 0, 0};
+  game::getPos(v);
+  lua_pushnumber(S, v[0]); lua_pushnumber(S, v[1]); lua_pushnumber(S, v[2]);
+  return 3;
+}
+
+int l_getHeading(lua_State* S) {
+  float h = 0;
+  game::getHeading(&h);
+  lua_pushnumber(S, h);
+  return 1;
+}
+
+// ---------- anlik arayuz ----------
+std::string cleanText(const char* s) {
+  std::string r = s ? s : "";
+  for (auto& c : r) if (c == '\t' || c == '\n' || c == '\r') c = ' ';
+  return r;
+}
+
+int l_ui_begin_window(lua_State* S) {
+  const char* t = luaL_checkstring(S, 1);
+  if (!g_inFrame) { lua_pushboolean(S, 0); return 1; }
+  std::string title = cleanText(t);
+  bool closed;
+  { std::lock_guard<std::mutex> l(g_uiMu); closed = g_closedWins.count(title) > 0; }
+  if (closed) { g_inWin = false; lua_pushboolean(S, 0); return 1; }
+  g_frameBuf += "W\t" + title + "\n";
+  g_inWin = true;
+  g_winTitle = title;
+  g_ordB = g_ordC = g_ordS = 0;
+  lua_pushboolean(S, 1);
+  return 1;
+}
+
+int l_ui_end_window(lua_State*) { g_inWin = false; return 0; }
+
+int l_ui_window_closed(lua_State* S) {
+  std::string title = cleanText(luaL_checkstring(S, 1));
+  std::lock_guard<std::mutex> l(g_uiMu);
+  lua_pushboolean(S, g_closedWins.count(title) > 0);
+  return 1;
+}
+
+int l_ui_text(lua_State* S) {
+  const char* t = luaL_checkstring(S, 1);
+  if (g_inWin) g_frameBuf += "T\t" + cleanText(t) + "\n";
+  return 0;
+}
+
+int l_ui_header(lua_State* S) {
+  const char* t = luaL_checkstring(S, 1);
+  if (g_inWin) g_frameBuf += "H\t" + cleanText(t) + "\n";
+  return 0;
+}
+
+int l_ui_separator(lua_State*) {
+  if (g_inWin) g_frameBuf += "L\t\n";
+  return 0;
+}
+
+int l_ui_checkbox(lua_State* S) {
+  const char* label = luaL_checkstring(S, 1);
+  bool value = lua_toboolean(S, 2) != 0;
+  if (!g_inWin) { lua_pushboolean(S, value); return 1; }
+  std::string id = g_winTitle + "|C" + std::to_string(g_ordC++);
+  {
+    std::lock_guard<std::mutex> l(g_uiMu);
+    auto it = g_checks.find(id);
+    if (it != g_checks.end()) { value = it->second; g_checks.erase(it); }
+  }
+  g_frameBuf += "C\t" + id + "\t" + cleanText(label) + "\t" + (value ? "1" : "0") + "\n";
+  lua_pushboolean(S, value);
+  return 1;
+}
+
+int l_ui_button(lua_State* S) {
+  const char* label = luaL_checkstring(S, 1);
+  if (!g_inWin) { lua_pushboolean(S, 0); return 1; }
+  std::string id = g_winTitle + "|B" + std::to_string(g_ordB++);
+  bool clicked;
+  { std::lock_guard<std::mutex> l(g_uiMu); clicked = g_clicks.erase(id) > 0; }
+  g_frameBuf += "B\t" + id + "\t" + cleanText(label) + "\n";
+  lua_pushboolean(S, clicked);
+  return 1;
+}
+
+int l_ui_slider(lua_State* S) {
+  const char* label = luaL_checkstring(S, 1);
+  double value = luaL_checknumber(S, 2);
+  double mn = luaL_optnumber(S, 3, 0.0);
+  double mx = luaL_optnumber(S, 4, 1.0);
+  if (!g_inWin) { lua_pushnumber(S, value); return 1; }
+  std::string id = g_winTitle + "|S" + std::to_string(g_ordS++);
+  {
+    std::lock_guard<std::mutex> l(g_uiMu);
+    auto it = g_sliders.find(id);
+    if (it != g_sliders.end()) { value = it->second; g_sliders.erase(it); }
+  }
+  if (value < mn) value = mn;
+  if (value > mx) value = mx;
+  char nums[96];
+  snprintf(nums, sizeof nums, "%.4f\t%.4f\t%.4f", value, mn, mx);
+  g_frameBuf += "S\t" + id + "\t" + cleanText(label) + "\t" + nums + "\n";
+  lua_pushnumber(S, value);
+  return 1;
+}
+
+// register_frame("ad", fn): ayni adla tekrar kaydedilirse eskisinin yerine gecer
+int l_register_frame(lua_State* S) {
+  const char* name = luaL_checkstring(S, 1);
+  luaL_checktype(S, 2, LUA_TFUNCTION);
+  std::string n = name;
+  lua_pushvalue(S, 2);
+  int ref = luaL_ref(S, LUA_REGISTRYINDEX);
+  for (auto& cb : g_frameCbs) {
+    if (cb.name == n && !cb.dead) {
+      luaL_unref(S, LUA_REGISTRYINDEX, cb.ref);
+      cb.ref = ref;
+      return 0;
+    }
+  }
+  g_frameCbs.push_back({n, ref, false});
+  return 0;
+}
+
+int l_unregister_frame(lua_State* S) {
+  std::string n = luaL_checkstring(S, 1);
+  for (auto& cb : g_frameCbs) if (cb.name == n) cb.dead = true;
+  return 0;
+}
+
+// Yigindaki 0 argumanli fonksiyonu korumali cagirir (sonsuz donguye karsi sayac ile).
+bool pcallLimited(const char* what) {
+  lua_sethook(L, limitHook, LUA_MASKCOUNT, kInstrLimit);
+  int st = lua_pcall(L, 0, 0, 0);
+  lua_sethook(L, nullptr, 0, 0);
+  if (st != LUA_OK) {
+    LOGE("[lua] %s hata: %s (kapatildi)", what, lua_tostring(L, -1));
+    lua_pop(L, 1);
+    return false;
+  }
+  return true;
+}
+
+void runFrameCallbacks() {
+  g_frameBuf.clear();
+  g_inWin = false;
+  g_inFrame = true;
+
+  lua_getglobal(L, "on_frame");
+  if (lua_isfunction(L, -1)) {
+    if (!pcallLimited("on_frame")) { lua_pushnil(L); lua_setglobal(L, "on_frame"); }
+  } else {
+    lua_pop(L, 1);
+  }
+  for (size_t i = 0; i < g_frameCbs.size(); ++i) {
+    if (g_frameCbs[i].dead) continue;
+    std::string nm = g_frameCbs[i].name;
+    lua_rawgeti(L, LUA_REGISTRYINDEX, g_frameCbs[i].ref);
+    if (!pcallLimited(nm.c_str())) g_frameCbs[i].dead = true;
+  }
+  g_inFrame = false;
+  g_inWin = false;
+
+  for (auto& cb : g_frameCbs) if (cb.dead && cb.ref != LUA_NOREF) { luaL_unref(L, LUA_REGISTRYINDEX, cb.ref); cb.ref = LUA_NOREF; }
+  g_frameCbs.erase(std::remove_if(g_frameCbs.begin(), g_frameCbs.end(),
+                                  [](const FrameCb& c) { return c.dead; }),
+                   g_frameCbs.end());
+
+  std::lock_guard<std::mutex> l(g_uiMu);
+  if (g_frameBuf != g_uiFrame) { g_uiFrame = g_frameBuf; g_uiDirty = true; }
+}
+
 void reg(const char* name, lua_CFunction f) {
   lua_pushcfunction(L, f);
   lua_setglobal(L, name);
@@ -290,7 +506,7 @@ bool init() {
   mkdirs(g_base + "/scripts");
   mkdirs(g_base + "/autorun");
   slog::setFile(g_base + "/log.txt");
-  LOGI("S-Executor 0.2 (faz 2) | klasor: %s", g_base.c_str());
+  LOGI("S-Executor 0.3 | klasor: %s", g_base.c_str());
 
   L = luaL_newstate();
   if (!L) return false;
@@ -310,8 +526,23 @@ bool init() {
   reg("spawnCar", l_spawnCar);
   reg("cheat", l_cheat);
   reg("cheats", l_cheats);
+  reg("getSpeed", l_getSpeed);
+  reg("setSpeed", l_setSpeed);
+  reg("getPos", l_getPos);
+  reg("getHeading", l_getHeading);
+  reg("register_frame", l_register_frame);
+  reg("unregister_frame", l_unregister_frame);
+  reg("ui_begin_window", l_ui_begin_window);
+  reg("ui_end_window", l_ui_end_window);
+  reg("ui_window_closed", l_ui_window_closed);
+  reg("ui_text", l_ui_text);
+  reg("ui_header", l_ui_header);
+  reg("ui_separator", l_ui_separator);
+  reg("ui_checkbox", l_ui_checkbox);
+  reg("ui_button", l_ui_button);
+  reg("ui_slider", l_ui_slider);
 
-  lua_pushstring(L, "0.2");
+  lua_pushstring(L, "0.3");
   lua_setglobal(L, "S_VERSION");
   lua_pushstring(L, g_base.c_str());
   lua_setglobal(L, "S_DIR");
@@ -319,6 +550,31 @@ bool init() {
   std::string pp = "package.path = S_DIR..'/scripts/?.lua;'..package.path";
   luaL_dostring(L, pp.c_str());
   return true;
+}
+
+bool pollUi(std::string& out) {
+  std::lock_guard<std::mutex> l(g_uiMu);
+  if (!g_uiDirty) return false;
+  out = g_uiFrame;
+  g_uiDirty = false;
+  return true;
+}
+
+void uiEvent(const std::string& kind, const std::string& id, const std::string& val) {
+  std::lock_guard<std::mutex> l(g_uiMu);
+  if (kind == "click") g_clicks.insert(id);
+  else if (kind == "check") g_checks[id] = (val == "1");
+  else if (kind == "slider") g_sliders[id] = atof(val.c_str());
+  else if (kind == "close") g_closedWins.insert(id);
+  else if (kind == "open") g_closedWins.erase(id);
+}
+
+std::string stats() {
+  return std::to_string(g_fps.load()) + "|" + std::to_string(g_taskCount.load());
+}
+
+void runBuiltin(const std::string& name) {
+  if (name == "smod") runString(kBuiltinSMod, "S-Mod");
 }
 
 void runString(const std::string& code, const std::string& name) {
@@ -357,6 +613,11 @@ void tick() {
   }
 
   stepTasks();
+  runFrameCallbacks();
+
+  ++g_ticks;
+  if (t >= g_fpsNext) { g_fps = g_ticks; g_ticks = 0; g_fpsNext = t + 1.0; }
+  g_taskCount = (int)g_tasks.size();
 
   if (g_neverWanted && t >= g_nextWanted) {
     g_nextWanted = t + 0.1;
