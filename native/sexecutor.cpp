@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <atomic>
 #include "game.h"
+#include "cars.h"
 #include "hook.h"
 #include "lua_engine.h"
 #include "ui_bridge.h"
@@ -33,6 +34,7 @@ void* bootThread(void*) {
   static const unsigned char kExpect[8] = {0xf0, 0xb5, 0x03, 0xaf, 0x4d, 0xf8, 0x04, 0xbd};
   bool ok = hookThumb(target, (void*)hook_CGame_Process, (void**)&orig_CGame_Process, kExpect);
   LOGI("CGame::Process hook: %s (orig=%p)", ok ? "OK" : "BASARISIZ", (void*)orig_CGame_Process);
+  if (ok) cars::install();
   return nullptr;
 }
 

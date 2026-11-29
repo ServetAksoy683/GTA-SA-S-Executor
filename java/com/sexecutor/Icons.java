@@ -10,7 +10,7 @@ import android.view.View;
 /** Emoji yok: tum ikonlar Canvas ile cizilir. */
 final class Icons {
     static final int HOME = 0, GAMEPAD = 1, BOLT = 2, TERMINAL = 3, GEAR = 4, EXIT = 5,
-            SEARCH = 6, CLOSE = 7, PLUS = 8, MINUS = 9, DOTS = 10;
+            SEARCH = 6, CLOSE = 7, PLUS = 8, MINUS = 9, DOTS = 10, CAR = 11, FOLDER = 12;
 
     static final class IconView extends View {
         int type;
@@ -79,9 +79,48 @@ final class Icons {
                     c.drawCircle(0.5f * s, 0.50f * s, 0.07f * s, fill);
                     c.drawCircle(0.5f * s, 0.78f * s, 0.07f * s, fill);
                     break;
+                case CAR: car(c, s); break;
+                case FOLDER: folder(c, s); break;
                 default: break;
             }
             c.restore();
+        }
+
+        private void car(Canvas c, float s) {
+            rect.set(0.08f * s, 0.46f * s, 0.92f * s, 0.72f * s);
+            c.drawRoundRect(rect, 0.09f * s, 0.09f * s, fill);
+            path.reset();
+            path.moveTo(0.24f * s, 0.47f * s);
+            path.lineTo(0.36f * s, 0.28f * s);
+            path.lineTo(0.64f * s, 0.28f * s);
+            path.lineTo(0.78f * s, 0.47f * s);
+            path.close();
+            c.drawPath(path, fill);
+            fill.setColor(hole);
+            path.reset();
+            path.moveTo(0.32f * s, 0.46f * s);
+            path.lineTo(0.40f * s, 0.34f * s);
+            path.lineTo(0.62f * s, 0.34f * s);
+            path.lineTo(0.70f * s, 0.46f * s);
+            path.close();
+            c.drawPath(path, fill);
+            c.drawCircle(0.29f * s, 0.73f * s, 0.12f * s, fill);
+            c.drawCircle(0.71f * s, 0.73f * s, 0.12f * s, fill);
+            fill.setColor(color);
+            c.drawCircle(0.29f * s, 0.73f * s, 0.08f * s, fill);
+            c.drawCircle(0.71f * s, 0.73f * s, 0.08f * s, fill);
+        }
+
+        private void folder(Canvas c, float s) {
+            path.reset();
+            path.moveTo(0.10f * s, 0.26f * s);
+            path.lineTo(0.38f * s, 0.26f * s);
+            path.lineTo(0.46f * s, 0.36f * s);
+            path.lineTo(0.90f * s, 0.36f * s);
+            path.lineTo(0.90f * s, 0.78f * s);
+            path.lineTo(0.10f * s, 0.78f * s);
+            path.close();
+            c.drawPath(path, fill);
         }
 
         private void home(Canvas c, float s) {

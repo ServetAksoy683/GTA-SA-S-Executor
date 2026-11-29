@@ -159,7 +159,7 @@ public final class UI {
             stFps.setText(s[0] + " FPS");
             stTasks.setText(s[1] + " görev");
         }
-        if (page == 3 && consoleTv != null) {
+        if (page == 4 && consoleTv != null) {
             String log = Native.getLog();
             if (!log.equals(lastLog)) {
                 lastLog = log;
@@ -294,7 +294,7 @@ public final class UI {
 
     private static void buildIconBar() {
         iconBar.removeAllViews();
-        int[] icons = {Icons.HOME, Icons.GAMEPAD, Icons.BOLT, Icons.TERMINAL, Icons.GEAR, Icons.EXIT};
+        int[] icons = {Icons.HOME, Icons.GAMEPAD, Icons.BOLT, Icons.CAR, Icons.TERMINAL, Icons.GEAR, Icons.EXIT};
         for (int i = 0; i < icons.length; i++) {
             final int idx = i;
             if (i == icons.length - 1) {
@@ -310,7 +310,7 @@ public final class UI {
             chip.addView(ic, new FrameLayout.LayoutParams(MATCH, MATCH));
             chip.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
-                    if (idx == 5) hidePanel(); else showPage(idx);
+                    if (idx == 6) hidePanel(); else showPage(idx);
                 }
             });
             iconBar.addView(chip, Kit.lpm(Kit.px(52), Kit.px(52), 0f, 0, 8, 0, 0));
@@ -327,8 +327,9 @@ public final class UI {
         switch (i) {
             case 1: v = pageEditor(); break;
             case 2: v = pageSMenu(); break;
-            case 3: v = pageConsole(); break;
-            case 4: v = pageSettings(); break;
+            case 3: v = pageCars(); break;
+            case 4: v = pageConsole(); break;
+            case 5: v = pageSettings(); break;
             default: v = pageHome(); page = 0; break;
         }
         content.addView(v, new FrameLayout.LayoutParams(MATCH, MATCH));
@@ -868,6 +869,296 @@ public final class UI {
         return col;
     }
 
+
+    // ------------------------------------------------------------ arabalarim
+
+    private static View pageCars() {
+        LinearLayout col = new LinearLayout(act);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(Kit.px(14), Kit.px(14), Kit.px(14), Kit.px(14));
+
+        LinearLayout head = new LinearLayout(act);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(Kit.text("Arabalarım", 22, Kit.TEXT, true), Kit.lp(0, WRAP, 1f));
+        head.addView(Kit.pill("+ ARABA EKLE", Kit.accent, Color.WHITE, new View.OnClickListener() {
+            @Override public void onClick(View v) { showZipPicker(); }
+        }));
+        col.addView(head);
+        col.addView(Kit.text("Aktif edilen araç, o model oyunda bir sonraki yüklenişinde devreye girer. "
+                + "Hemen görünmezse oyunu kapatıp aç. Çok büyük (15 MB+) modeller oyunu yavaşlatabilir.",
+                12, Kit.SUB, false));
+
+        ScrollView sv = new ScrollView(act);
+        LinearLayout list = new LinearLayout(act);
+        list.setOrientation(LinearLayout.VERTICAL);
+        sv.addView(list);
+
+        ArrayList<CarStore.Car> cars = CarStore.list();
+        if (cars.isEmpty()) {
+            TextView t = Kit.text("Henüz araç yok. + ARABA EKLE ile .dff ve .txd içeren bir zip seç.", 13, Kit.SUB, false);
+            t.setPadding(Kit.px(4), Kit.px(14), 0, 0);
+            list.addView(t);
+        }
+        for (final CarStore.Car c : cars) {
+            LinearLayout card = card();
+            LinearLayout top = new LinearLayout(act);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            TextView nm = Kit.text(c.display, 17, Kit.TEXT, true);
+            nm.setSingleLine(true);
+            nm.setEllipsize(TextUtils.TruncateAt.END);
+            top.addView(nm, Kit.lp(0, WRAP, 1f));
+            TextView st = Kit.pill(c.active ? "AKTİF" : "PASİF", c.active ? Kit.accent : Kit.CARD2,
+                    c.active ? Color.WHITE : Kit.SUB, null);
+            st.setPadding(Kit.px(12), Kit.px(5), Kit.px(12), Kit.px(5));
+            top.addView(st);
+            card.addView(top);
+
+            String target = c.model >= 400 ? Vehicles.display(c.model) + " (" + c.model + ")" : "seçilmedi";
+            card.addView(Kit.text("Hedef: " + target + "  \u2022  DFF " + CarStore.sizeOf(c.dff)
+                    + "  \u2022  TXD " + CarStore.sizeOf(c.txd), 12, Kit.SUB, false));
+
+            LinearLayout btns = new LinearLayout(act);
+            btns.setOrientation(LinearLayout.HORIZONTAL);
+            btns.addView(Kit.pill(c.active ? "PASİF YAP" : "AKTİF ET", c.active ? Kit.CARD2 : Kit.accent,
+                    c.active ? Kit.TEXT : Color.WHITE, new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (!c.active && c.model < 400) { Kit.toast("Önce HEDEF ile hangi aracın yerine geçeceğini seç"); return; }
+                    boolean was = c.active;
+                    CarStore.setActive(c, !was);
+                    Kit.toast(was ? "Pasif yapıldı" : "Aktif edildi. Araç yüklenince devreye girer.");
+                    showPage(3);
+                }
+            }), Kit.lpm(WRAP, WRAP, 0f, 0, 0, 8, 0));
+            btns.addView(Kit.pill("SPAWN", Kit.CARD2, Kit.TEXT, new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (c.model < 400) { Kit.toast("Hedef araç seçilmedi"); return; }
+                    Native.run("spawn", "spawnCar(" + c.model + ")");
+                }
+            }), Kit.lpm(WRAP, WRAP, 0f, 0, 0, 8, 0));
+            btns.addView(Kit.pill("HEDEF", Kit.CARD2, Kit.TEXT, new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    showVehiclePicker(new Callback() {
+                        @Override public void run(String s) {
+                            CarStore.setModel(c, Integer.parseInt(s));
+                            showPage(3);
+                        }
+                    });
+                }
+            }), Kit.lpm(WRAP, WRAP, 0f, 0, 0, 8, 0));
+            final boolean[] armed = {false};
+            final TextView del = Kit.pill("SİL", Kit.CARD2, Kit.TEXT, null);
+            del.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (!armed[0]) {
+                        armed[0] = true;
+                        del.setText("EMİN MİSİN?");
+                        del.setBackground(Kit.round(Kit.DANGER, 12, 0, 0));
+                    } else {
+                        CarStore.delete(c);
+                        showPage(3);
+                    }
+                }
+            });
+            btns.addView(del);
+            card.addView(btns, Kit.lpm(MATCH, WRAP, 0f, 0, 12, 0, 0));
+            list.addView(card, Kit.lpm(MATCH, WRAP, 0f, 0, 0, 0, 10));
+        }
+        col.addView(sv, Kit.lpm(MATCH, 0, 1f, 0, 10, 0, 0));
+        return col;
+    }
+
+    // ------------------------------------------------------------ zip secici
+
+    private static File startDir() {
+        File d = new File(android.os.Environment.getExternalStorageDirectory(), "Download");
+        if (d.isDirectory()) return d;
+        return android.os.Environment.getExternalStorageDirectory();
+    }
+
+    private static void showZipPicker() {
+        final FrameLayout o = overlay();
+        int w = (int) Math.min(act.getResources().getDisplayMetrics().widthPixels * 0.80f, Kit.px(820));
+        LinearLayout card = card();
+        o.addView(card, new FrameLayout.LayoutParams(w, MATCH, Gravity.CENTER));
+
+        LinearLayout head = new LinearLayout(act);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(Kit.text("Araç zip'i seç", 20, Kit.TEXT, true), Kit.lp(0, WRAP, 1f));
+        Icons.IconView x = new Icons.IconView(act, Icons.CLOSE, Kit.SUB, 0);
+        x.setPadding(Kit.px(6), Kit.px(6), Kit.px(6), Kit.px(6));
+        x.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { removeOverlay(o); }
+        });
+        head.addView(x, Kit.lp(Kit.px(34), Kit.px(34), 0f));
+        card.addView(head);
+
+        final TextView pathTv = Kit.text("", 12, Kit.SUB, false);
+        card.addView(pathTv, Kit.lpm(MATCH, WRAP, 0f, 0, 6, 0, 6));
+
+        final File[] cur = {startDir()};
+        final LinearLayout list = new LinearLayout(act);
+        list.setOrientation(LinearLayout.VERTICAL);
+        final Runnable[] refresh = new Runnable[1];
+
+        LinearLayout quick = new LinearLayout(act);
+        quick.setOrientation(LinearLayout.HORIZONTAL);
+        String[][] spots = {{"İndirilenler", "Download"}, {"Depolama", ""}, {"S-Executor", "S-Executor/cars"}};
+        for (final String[] sp : spots) {
+            quick.addView(Kit.pill(sp[0], Kit.CARD2, Kit.TEXT, new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    File base = android.os.Environment.getExternalStorageDirectory();
+                    File d = sp[1].length() == 0 ? base : new File(base, sp[1]);
+                    if (d.isDirectory()) { cur[0] = d; refresh[0].run(); }
+                    else Kit.toast("Klasör yok");
+                }
+            }), Kit.lpm(WRAP, WRAP, 0f, 0, 0, 8, 0));
+        }
+        card.addView(quick);
+
+        ScrollView sv = new ScrollView(act);
+        sv.addView(list);
+        card.addView(sv, Kit.lpm(MATCH, 0, 1f, 0, 10, 0, 0));
+
+        refresh[0] = new Runnable() {
+            @Override public void run() {
+                list.removeAllViews();
+                final File d = cur[0];
+                pathTv.setText(d.getAbsolutePath());
+                File parent = d.getParentFile();
+                if (parent != null) {
+                    addPickRow(list, Icons.FOLDER, "..  (üst klasör)", new Runnable() {
+                        @Override public void run() { cur[0] = d.getParentFile(); refresh[0].run(); }
+                    });
+                }
+                File[] fs = d.listFiles();
+                if (fs == null) {
+                    list.addView(Kit.text("Klasör okunamadı. Depolama iznini kontrol et.", 13, Kit.DANGER, false));
+                    return;
+                }
+                Arrays.sort(fs, new Comparator<File>() {
+                    @Override public int compare(File a, File b) {
+                        if (a.isDirectory() != b.isDirectory()) return a.isDirectory() ? -1 : 1;
+                        return a.getName().compareToIgnoreCase(b.getName());
+                    }
+                });
+                int shown = 0;
+                for (final File f : fs) {
+                    if (f.getName().startsWith(".")) continue;
+                    if (f.isDirectory()) {
+                        addPickRow(list, Icons.FOLDER, f.getName(), new Runnable() {
+                            @Override public void run() { cur[0] = f; refresh[0].run(); }
+                        });
+                        shown++;
+                    } else if (f.getName().toLowerCase().endsWith(".zip")) {
+                        addPickRow(list, Icons.CAR, f.getName() + "   (" + CarStore.sizeOf(f) + ")", new Runnable() {
+                            @Override public void run() { removeOverlay(o); importZip(f); }
+                        });
+                        shown++;
+                    }
+                }
+                if (shown == 0) list.addView(Kit.text("Bu klasörde zip ya da alt klasör yok.", 13, Kit.SUB, false));
+            }
+        };
+        refresh[0].run();
+    }
+
+    private static void addPickRow(LinearLayout list, int icon, String label, final Runnable action) {
+        LinearLayout r = row();
+        Icons.IconView ic = new Icons.IconView(act, icon, Kit.accent, 0);
+        r.addView(ic, Kit.lpm(Kit.px(24), Kit.px(24), 0f, 0, 0, 12, 0));
+        TextView t = Kit.text(label, 14, Kit.TEXT, true);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        r.addView(t, Kit.lp(0, WRAP, 1f));
+        r.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { action.run(); }
+        });
+        list.addView(r, Kit.lpm(MATCH, WRAP, 0f, 0, 0, 0, 6));
+    }
+
+    private static void importZip(final File zip) {
+        Kit.toast("İçe aktarılıyor, bekle...");
+        new Thread(new Runnable() {
+            @Override public void run() {
+                String msg;
+                try {
+                    msg = CarStore.importZip(zip);
+                } catch (Throwable t) {
+                    msg = "Aktarılamadı: " + t.getMessage();
+                }
+                final String m = msg;
+                act.runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        Kit.toast(m);
+                        if (panelOpen && page == 3) showPage(3);
+                        else if (panelOpen) showPage(3);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    // ------------------------------------------------------------ hedef arac secici
+
+    private static void showVehiclePicker(final Callback cb) {
+        final FrameLayout o = overlay();
+        int w = (int) Math.min(act.getResources().getDisplayMetrics().widthPixels * 0.70f, Kit.px(700));
+        LinearLayout card = card();
+        o.addView(card, new FrameLayout.LayoutParams(w, MATCH, Gravity.CENTER));
+
+        LinearLayout head = new LinearLayout(act);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(Kit.text("Hangi aracın yerine geçsin?", 18, Kit.TEXT, true), Kit.lp(0, WRAP, 1f));
+        Icons.IconView x = new Icons.IconView(act, Icons.CLOSE, Kit.SUB, 0);
+        x.setPadding(Kit.px(6), Kit.px(6), Kit.px(6), Kit.px(6));
+        x.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { removeOverlay(o); }
+        });
+        head.addView(x, Kit.lp(Kit.px(34), Kit.px(34), 0f));
+        card.addView(head);
+
+        final EditText search = Kit.edit("Ara (örn. infernus, sultan, 411)", false);
+        card.addView(search, Kit.lpm(MATCH, WRAP, 0f, 0, 10, 0, 0));
+
+        final LinearLayout list = new LinearLayout(act);
+        list.setOrientation(LinearLayout.VERTICAL);
+        ScrollView sv = new ScrollView(act);
+        sv.addView(list);
+        card.addView(sv, Kit.lpm(MATCH, 0, 1f, 0, 10, 0, 0));
+
+        final Runnable fill = new Runnable() {
+            @Override public void run() {
+                list.removeAllViews();
+                String q = search.getText().toString().trim().toLowerCase();
+                for (int id = 400; id < 400 + Vehicles.count(); id++) {
+                    final int mid = id;
+                    String label = id + "  \u2022  " + Vehicles.display(id) + "  (" + Vehicles.img(id) + ")";
+                    if (q.length() > 0 && !label.toLowerCase().contains(q)) continue;
+                    TextView t = Kit.text(label, 14, Kit.TEXT, false);
+                    t.setPadding(Kit.px(12), Kit.px(10), Kit.px(12), Kit.px(10));
+                    t.setBackground(Kit.round(Kit.CARD2, 10, 0, 0));
+                    t.setOnClickListener(new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            removeOverlay(o);
+                            cb.run(String.valueOf(mid));
+                        }
+                    });
+                    list.addView(t, Kit.lpm(MATCH, WRAP, 0f, 0, 0, 0, 5));
+                }
+            }
+        };
+        fill.run();
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(Editable s) { fill.run(); }
+        });
+    }
+
     // ------------------------------------------------------------ konsol
 
     private static View pageConsole() {
@@ -946,6 +1237,21 @@ public final class UI {
         }
         theme.addView(sw, Kit.lpm(MATCH, WRAP, 0f, 0, 12, 0, 0));
         list.addView(theme, Kit.lpm(MATCH, WRAP, 0f, 0, 12, 0, 0));
+
+        LinearLayout carCard = card();
+        carCard.addView(Kit.text("Kendi arabanı ekle", 16, Kit.TEXT, true));
+        carCard.addView(Kit.text("İçinde .dff ve .txd olan araç zip'ini seç, otomatik aktarılır. Sonra Arabalarım sayfasından aktif edersin.",
+                12, Kit.SUB, false));
+        LinearLayout carBtns = new LinearLayout(act);
+        carBtns.setOrientation(LinearLayout.HORIZONTAL);
+        carBtns.addView(Kit.pill("ZIP SEÇ", Kit.accent, Color.WHITE, new View.OnClickListener() {
+            @Override public void onClick(View v) { showZipPicker(); }
+        }), Kit.lpm(WRAP, WRAP, 0f, 0, 0, 8, 0));
+        carBtns.addView(Kit.pill("ARABALARIM", Kit.CARD2, Kit.TEXT, new View.OnClickListener() {
+            @Override public void onClick(View v) { showPage(3); }
+        }));
+        carCard.addView(carBtns, Kit.lpm(MATCH, WRAP, 0f, 0, 12, 0, 0));
+        list.addView(carCard, Kit.lpm(MATCH, WRAP, 0f, 0, 10, 0, 0));
 
         LinearLayout win = row();
         win.addView(titleDesc("Lua pencereleri", "Ekrandaki tüm Lua arayüz pencerelerini kapat"), Kit.lp(0, WRAP, 1f));

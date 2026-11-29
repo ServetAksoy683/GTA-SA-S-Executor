@@ -12,6 +12,7 @@ bool spawnCar(int model);       // 400..611
 bool getSpeed(float out[3]);    // oyuncunun (arac icindeyse aracin) hizi
 bool setSpeed(float x, float y, float z);
 bool getPos(float out[3]);
+bool inCar();                   // oyuncu bir aracin icinde mi
 bool getHeading(float* h);      // radyan
 bool cheat(const char* name);
 int cheatCount();

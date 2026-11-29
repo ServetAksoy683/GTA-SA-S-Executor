@@ -39,6 +39,7 @@ final class LuaUi {
         LinearLayout body;
         Icons.IconView minIcon;
         boolean minimized;
+        boolean joinNext;
         String sig = "";
         final ArrayList<Item> items = new ArrayList<Item>();
     }
@@ -195,6 +196,7 @@ final class LuaUi {
             w.sig = sig;
             w.body.removeAllViews();
             w.items.clear();
+            w.joinNext = false;
             for (String[] p : lines) build(w, p);
         }
         for (int i = 0; i < lines.size() && i < w.items.size(); i++) {
@@ -222,20 +224,20 @@ final class LuaUi {
             case 'T': {
                 TextView t = Kit.text("", 13, Kit.TEXT, false);
                 it.label = t;
-                w.body.addView(t, Kit.lpm(Kit.MATCH, Kit.WRAP, 0f, 0, 4, 0, 4));
+                place(w, t, Kit.lpm(Kit.MATCH, Kit.WRAP, 0f, 0, 4, 0, 4));
                 break;
             }
             case 'H': {
                 TextView t = Kit.text("", 11, Kit.accent, true);
                 t.setLetterSpacing(0.12f);
                 it.label = t;
-                w.body.addView(t, Kit.lpm(Kit.MATCH, Kit.WRAP, 0f, 0, 12, 0, 4));
+                place(w, t, Kit.lpm(Kit.MATCH, Kit.WRAP, 0f, 0, 12, 0, 4));
                 break;
             }
             case 'L': {
                 View v = new View(Kit.act);
                 v.setBackgroundColor(Kit.LINE);
-                w.body.addView(v, Kit.lpm(Kit.MATCH, 1, 0f, 0, 10, 0, 6));
+                place(w, v, Kit.lpm(Kit.MATCH, 1, 0f, 0, 10, 0, 6));
                 break;
             }
             case 'C': {
@@ -256,19 +258,48 @@ final class LuaUi {
                         Native.uiEvent("check", it.id, nv ? "1" : "0");
                     }
                 });
-                w.body.addView(row, new LinearLayout.LayoutParams(Kit.MATCH, Kit.WRAP));
+                place(w, row, new LinearLayout.LayoutParams(Kit.MATCH, Kit.WRAP));
                 break;
             }
             case 'B': {
-                TextView b = Kit.pill("", Kit.CARD2, Kit.TEXT, new View.OnClickListener() {
-                    @Override public void onClick(View v) { Native.uiEvent("click", it.id, ""); }
-                });
+                final TextView b = Kit.pill("", Kit.CARD2, Kit.TEXT, null);
                 b.setTextSize(13);
-                b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                b.setGravity(Gravity.CENTER);
+                b.setOnTouchListener(new View.OnTouchListener() {
+                    boolean down;
+                    @Override public boolean onTouch(View v, MotionEvent e) {
+                        switch (e.getActionMasked()) {
+                            case MotionEvent.ACTION_DOWN:
+                                down = true;
+                                v.setAlpha(0.65f);
+                                Native.uiEvent("down", it.id, "");
+                                return true;
+                            case MotionEvent.ACTION_UP: {
+                                v.setAlpha(1f);
+                                boolean inside = e.getX() >= 0 && e.getX() <= v.getWidth()
+                                        && e.getY() >= 0 && e.getY() <= v.getHeight();
+                                Native.uiEvent("up", it.id, "");
+                                if (down && inside) Native.uiEvent("click", it.id, "");
+                                down = false;
+                                return true;
+                            }
+                            case MotionEvent.ACTION_CANCEL:
+                                v.setAlpha(1f);
+                                Native.uiEvent("up", it.id, "");
+                                down = false;
+                                return true;
+                            default:
+                                return true;
+                        }
+                    }
+                });
                 it.label = b;
-                w.body.addView(b, Kit.lpm(Kit.MATCH, Kit.WRAP, 0f, 0, 4, 0, 4));
+                place(w, b, Kit.lpm(Kit.MATCH, Kit.WRAP, 0f, 0, 4, 0, 4));
                 break;
             }
+            case 'J':
+                w.joinNext = true;
+                break;
             case 'S': {
                 LinearLayout col = new LinearLayout(Kit.act);
                 col.setOrientation(LinearLayout.VERTICAL);
@@ -288,13 +319,40 @@ final class LuaUi {
                 };
                 it.view = sl;
                 col.addView(sl, new LinearLayout.LayoutParams(Kit.MATCH, Kit.px(30)));
-                w.body.addView(col, Kit.lpm(Kit.MATCH, Kit.WRAP, 0f, 0, 4, 0, 4));
+                place(w, col, Kit.lpm(Kit.MATCH, Kit.WRAP, 0f, 0, 4, 0, 4));
                 break;
             }
             default:
                 break;
         }
         w.items.add(it);
+    }
+
+    /** Bilesenleri govdeye ekler; ui_same_line sonrasi onceki bilesenle ayni satira koyar. */
+    private static void place(Win w, View v, LinearLayout.LayoutParams lp) {
+        if (w.joinNext && w.body.getChildCount() > 0) {
+            w.joinNext = false;
+            View last = w.body.getChildAt(w.body.getChildCount() - 1);
+            LinearLayout row;
+            if (last instanceof LinearLayout && "row".equals(last.getTag())) {
+                row = (LinearLayout) last;
+            } else {
+                w.body.removeView(last);
+                row = new LinearLayout(Kit.act);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setTag("row");
+                LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(Kit.MATCH, Kit.WRAP);
+                rp.topMargin = Kit.px(4);
+                rp.bottomMargin = Kit.px(4);
+                w.body.addView(row, rp);
+                row.addView(last, new LinearLayout.LayoutParams(0, Kit.WRAP, 1f));
+            }
+            LinearLayout.LayoutParams p2 = new LinearLayout.LayoutParams(0, Kit.WRAP, 1f);
+            p2.leftMargin = Kit.px(6);
+            row.addView(v, p2);
+            return;
+        }
+        w.body.addView(v, lp);
     }
 
     private static void setText(TextView t, String s) {

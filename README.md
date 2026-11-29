@@ -72,3 +72,17 @@ Ornek: `lua/08_ui_demo.lua`. Pencereler suruklenir, kucultulur, X ile kapatilir.
 
 Ek oyun API: `getSpeed()`, `setSpeed(x,y,z)`, `getPos()`, `getHeading()` (ucus / hiz icin).
 Java arayuz `java/com/sexecutor`, CI'da `scripts/build_ui.sh` ile derlenip .so icine gomulur.
+
+## Arabalarim (arac degistirme)
+Ayarlar > "Kendi arabani ekle" > ZIP SEC (ya da Arabalarim sayfasinda + ARABA EKLE). Zip'teki .dff/.txd dosyalari
+`/sdcard/S-Executor/cars/<ad>/` altina cikarilir; dosya adindan hedef model otomatik bulunur (infernus.dff -> 411),
+bulunamazsa HEDEF ile secilir. AKTIF ET: `CVehicleModelInfo::SetClump` kancasi model yuklenirken oyunun DFF'si yerine
+secilen DFF'yi, TXD'deki dokulari da modelin doku sozlugune ekleyerek kullanir. Aktif liste `cars/active.cfg`'de saklanir.
+Guvenlik: degisim sirasinda oyun kapanirsa (`cars/.applying` kalmissa) sonraki acilista tum arabalar pasife alinir.
+
+Lua: `replaceCar(model, dff, txd)`, `restoreCar(model)`.
+
+## Lua uyumluluk
+`main()` otomatik baslar; `require("imgui")` ve `require("encoding")` calisir; `getCharCoordinates`, `getCharHeading`,
+`isCharInAnyCar`, `isPlayerPlaying` gibi MoonLoader fonksiyonlari tanimli. Dokunmatik icin `ui_hold(etiket)` (basili tutma)
+ve `ui_same_line()` eklendi. Ornekler: `lua/09_fly_gui.lua`, `lua/10_imgui_uyumlu_ornek.lua`.

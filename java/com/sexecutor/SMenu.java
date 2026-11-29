@@ -10,6 +10,7 @@ final class SMenu {
         {"Para +1.000.000", "250.000'lik adımlarla, can ve zırh da dolar", "addMoney(1000000)"},
         {"Can ve zırh doldur", "Hile: para + can + zırh", "cheat('moneyArmourHealth')"},
         {"Ölümsüzlük aç/kapat", "Oyunun kendi hilesi", "cheat('godToggle')"},
+        {"Uçuş penceresi", "Dokunmatik uçuş kumandası (Fly GUI)", "runBuiltin('fly')"},
         {"Jetpack", "Oyunun kendi hilesi", "cheat('jetpack')"},
         {"Paraşüt", "", "cheat('parachute')"},
         {"Araç: Infernus", "Oyuncunun yanında çıkar", "spawnCar(411)"},

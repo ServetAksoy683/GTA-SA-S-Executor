@@ -12,4 +12,7 @@ final class Native {
     static native void clearLog();
     static native String stats();
     static native void runBuiltin(String name);
+    static native void carSet(int model, String dff, String txd);
+    static native void carClear(int model);
+    static native String carList();
 }

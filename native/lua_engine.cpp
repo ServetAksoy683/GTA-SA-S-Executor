@@ -2,6 +2,7 @@
 #include "game.h"
 #include "log.h"
 #include "builtin_lua.h"
+#include "cars.h"
 
 extern "C" {
 #include "lua.h"
@@ -39,7 +40,7 @@ std::mutex g_mu;
 std::deque<Pending> g_pending;
 
 // Her script bir coroutine: wait() ile durup sonraki karelerde devam eder.
-struct Task { lua_State* co; int ref; double wake; std::string name; bool dead; };
+struct Task { lua_State* co; int ref; double wake; std::string name; bool dead; bool chunk; };
 std::vector<Task> g_tasks;
 
 bool g_neverWanted = false;
@@ -55,6 +56,7 @@ std::set<std::string> g_clicks;            // basilan dugmeler (id)
 std::map<std::string, bool> g_checks;      // Java'dan gelen yeni checkbox degerleri
 std::map<std::string, double> g_sliders;   // Java'dan gelen yeni slider degerleri
 std::set<std::string> g_closedWins;        // X ile kapatilan pencereler
+std::set<std::string> g_held;              // basili tutulan dugmeler
 std::string g_uiFrame;                     // yayinlanan son kare
 bool g_uiDirty = false;
 std::string g_frameBuf;                    // olusturulan kare
@@ -119,9 +121,22 @@ void startChunk(const std::string& code, const std::string& name) {
     luaL_unref(L, LUA_REGISTRYINDEX, ref);
     return;
   }
-  g_tasks.push_back({co, ref, 0.0, name, false});
+  g_tasks.push_back({co, ref, 0.0, name, false, true});
   { std::lock_guard<std::mutex> l(g_uiMu); g_closedWins.clear(); }   // yeniden calistirinca pencereler geri gelir
   LOGI("[lua] basladi: %s", name.c_str());
+}
+
+// MoonLoader tarzi: script govdesi bitince tanimli main() ayri gorev olarak baslar.
+void launchMain(const std::string& scriptName) {
+  lua_getglobal(L, "main");
+  if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
+  lua_State* co = lua_newthread(L);
+  int ref = luaL_ref(L, LUA_REGISTRYINDEX);   // thread'i registry'ye al (yigindan cikar)
+  lua_xmove(L, co, 1);                        // main fonksiyonu thread'e tasi
+  g_tasks.push_back({co, ref, 0.0, scriptName + ":main", false, false});
+  lua_pushnil(L);
+  lua_setglobal(L, "main");
+  LOGI("[lua] main() basladi: %s", scriptName.c_str());
 }
 
 void stepTasks() {
@@ -141,7 +156,10 @@ void stepTasks() {
       g_tasks[i].wake = t + w;
     } else {
       if (st != LUA_OK) LOGE("[lua] %s: %s", g_tasks[i].name.c_str(), lua_tostring(co, -1));
-      else LOGI("[lua] bitti: %s", g_tasks[i].name.c_str());
+      else {
+        LOGI("[lua] bitti: %s", g_tasks[i].name.c_str());
+        if (g_tasks[i].chunk) launchMain(g_tasks[i].name);
+      }
       g_tasks[i].dead = true;
     }
   }
@@ -185,7 +203,7 @@ int l_spawn(lua_State* S) {
   lua_pushvalue(S, 1);
   lua_xmove(S, co, 1);
   int ref = luaL_ref(S, LUA_REGISTRYINDEX);
-  g_tasks.push_back({co, ref, 0.0, "spawn", false});
+  g_tasks.push_back({co, ref, 0.0, "spawn", false, false});
   return 0;
 }
 
@@ -367,6 +385,44 @@ int l_ui_slider(lua_State* S) {
   return 1;
 }
 
+// ui_hold(etiket): dugme basili tutuldugu surece true
+int l_ui_hold(lua_State* S) {
+  const char* label = luaL_checkstring(S, 1);
+  if (!g_inWin) { lua_pushboolean(S, 0); return 1; }
+  std::string id = g_winTitle + "|B" + std::to_string(g_ordB++);
+  bool held;
+  { std::lock_guard<std::mutex> l(g_uiMu); held = g_held.count(id) > 0; g_clicks.erase(id); }
+  g_frameBuf += "B\t" + id + "\t" + cleanText(label) + "\n";
+  lua_pushboolean(S, held);
+  return 1;
+}
+
+// ui_same_line(): sonraki bilesen ayni satira gelir
+int l_ui_same_line(lua_State*) {
+  if (g_inWin) g_frameBuf += "J\t\n";
+  return 0;
+}
+
+int l_inCar(lua_State* S) { lua_pushboolean(S, game::inCar()); return 1; }
+
+int l_replaceCar(lua_State* S) {
+  int id = (int)luaL_checkinteger(S, 1);
+  const char* dff = luaL_checkstring(S, 2);
+  const char* txd = luaL_optstring(S, 3, "");
+  cars::set(id, dff, txd);
+  return 0;
+}
+
+int l_restoreCar(lua_State* S) {
+  cars::clear((int)luaL_checkinteger(S, 1));
+  return 0;
+}
+
+int l_runBuiltin(lua_State* S) {
+  lua_engine::runBuiltin(luaL_checkstring(S, 1));
+  return 0;
+}
+
 // register_frame("ad", fn): ayni adla tekrar kaydedilirse eskisinin yerine gecer
 int l_register_frame(lua_State* S) {
   const char* name = luaL_checkstring(S, 1);
@@ -542,6 +598,12 @@ bool init() {
   reg("ui_checkbox", l_ui_checkbox);
   reg("ui_button", l_ui_button);
   reg("ui_slider", l_ui_slider);
+  reg("ui_hold", l_ui_hold);
+  reg("ui_same_line", l_ui_same_line);
+  reg("inCar", l_inCar);
+  reg("replaceCar", l_replaceCar);
+  reg("restoreCar", l_restoreCar);
+  reg("runBuiltin", l_runBuiltin);
 
   lua_pushstring(L, "0.3");
   lua_setglobal(L, "S_VERSION");
@@ -550,6 +612,11 @@ bool init() {
 
   std::string pp = "package.path = S_DIR..'/scripts/?.lua;'..package.path";
   luaL_dostring(L, pp.c_str());
+  if (luaL_dostring(L, kPrelude) != LUA_OK) {
+    LOGE("[lua] uyumluluk katmani yuklenemedi: %s", lua_tostring(L, -1));
+    lua_pop(L, 1);
+  }
+  cars::init(g_base);
   return true;
 }
 
@@ -566,7 +633,14 @@ void uiEvent(const std::string& kind, const std::string& id, const std::string& 
   if (kind == "click") g_clicks.insert(id);
   else if (kind == "check") g_checks[id] = (val == "1");
   else if (kind == "slider") g_sliders[id] = atof(val.c_str());
-  else if (kind == "close") g_closedWins.insert(id);
+  else if (kind == "down") g_held.insert(id);
+  else if (kind == "up") g_held.erase(id);
+  else if (kind == "close") {
+    g_closedWins.insert(id);
+    for (auto it = g_held.begin(); it != g_held.end();) {
+      if (it->compare(0, id.size() + 1, id + "|") == 0) it = g_held.erase(it); else ++it;
+    }
+  }
   else if (kind == "open") g_closedWins.erase(id);
 }
 
@@ -576,6 +650,7 @@ std::string stats() {
 
 void runBuiltin(const std::string& name) {
   if (name == "smod") runString(kBuiltinSMod, "S-Mod");
+  else if (name == "fly") runString(kBuiltinFly, "Fly GUI");
 }
 
 void runString(const std::string& code, const std::string& name) {
@@ -615,6 +690,7 @@ void tick() {
 
   stepTasks();
   runFrameCallbacks();
+  cars::tick();
 
   ++g_ticks;
   if (t >= g_fpsNext) { g_fps = g_ticks; g_ticks = 0; g_fpsNext = t + 1.0; }

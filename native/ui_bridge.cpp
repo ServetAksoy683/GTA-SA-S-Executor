@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstdio>
 #include <string>
+#include "cars.h"
 #include "log.h"
 #include "lua_engine.h"
 #include "payload.h"
@@ -143,6 +144,15 @@ void JNICALL n_clearLog(JNIEnv*, jclass) {
 jstring JNICALL n_stats(JNIEnv* env, jclass) {
   return newJstr(env, lua_engine::stats());
 }
+void JNICALL n_carSet(JNIEnv* env, jclass, jint id, jstring dff, jstring txd) {
+  cars::set((int)id, jstr(env, dff), jstr(env, txd));
+}
+void JNICALL n_carClear(JNIEnv*, jclass, jint id) {
+  cars::clear((int)id);
+}
+jstring JNICALL n_carList(JNIEnv* env, jclass) {
+  return newJstr(env, cars::list());
+}
 void JNICALL n_runBuiltin(JNIEnv* env, jclass, jstring name) {
   lua_engine::runBuiltin(jstr(env, name));
 }
@@ -207,8 +217,11 @@ bool loadAndStart(JNIEnv* env, jobject activity) {
       {(char*)"clearLog", (char*)"()V", (void*)n_clearLog},
       {(char*)"stats", (char*)"()Ljava/lang/String;", (void*)n_stats},
       {(char*)"runBuiltin", (char*)"(Ljava/lang/String;)V", (void*)n_runBuiltin},
+      {(char*)"carSet", (char*)"(ILjava/lang/String;Ljava/lang/String;)V", (void*)n_carSet},
+      {(char*)"carClear", (char*)"(I)V", (void*)n_carClear},
+      {(char*)"carList", (char*)"()Ljava/lang/String;", (void*)n_carList},
   };
-  if (env->RegisterNatives(nativeCls, methods, 10) != 0) { checkEx(env, "RegisterNatives"); return false; }
+  if (env->RegisterNatives(nativeCls, methods, 13) != 0) { checkEx(env, "RegisterNatives"); return false; }
 
   jstring nUi = env->NewStringUTF("com.sexecutor.UI");
   jclass uiCls = (jclass)env->CallObjectMethod(loader, mLoad, nUi);

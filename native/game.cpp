@@ -18,6 +18,7 @@ typedef void (*RequestModel_t)(int, int);
 typedef float* (*FindPlayerSpeed_t)(int);
 typedef void (*FindPlayerCoors_t)(float*, int);   // CVector sret: r0 = cikis, r1 = playerId
 typedef float (*FindPlayerHeading_t)(int);
+typedef void* (*FindPlayerVehicle_t)(int, bool);
 
 FindPlayerPed_t pFindPlayerPed = nullptr;
 SetWanted_t     pSetWanted     = nullptr;
@@ -31,6 +32,7 @@ RequestModel_t  pRequestModel  = nullptr;
 FindPlayerSpeed_t   pPlayerSpeed   = nullptr;
 FindPlayerCoors_t   pPlayerCoors   = nullptr;
 FindPlayerHeading_t pPlayerHeading = nullptr;
+FindPlayerVehicle_t pPlayerVehicle = nullptr;
 void*           g_gameProcess  = nullptr;
 
 // Silah tipi -> model id. Model yuklu degilken silah verilirse elde gorunmez ve atesle oyun coker.
@@ -103,6 +105,7 @@ bool init() {
   pPlayerSpeed   = (FindPlayerSpeed_t)sym("_Z15FindPlayerSpeedi");
   pPlayerCoors   = (FindPlayerCoors_t)sym("_Z15FindPlayerCoorsi");
   pPlayerHeading = (FindPlayerHeading_t)sym("_Z17FindPlayerHeadingi");
+  pPlayerVehicle = (FindPlayerVehicle_t)sym("_Z17FindPlayerVehicleib");
   g_gameProcess  = sym("_ZN5CGame7ProcessEv");
 
   g_resolved = (g_gameProcess && pFindPlayerPed);
@@ -177,6 +180,11 @@ bool getPos(float out[3]) {
   if (!playerReady() || !pPlayerCoors) return false;
   pPlayerCoors(out, -1);
   return true;
+}
+
+bool inCar() {
+  if (!playerReady() || !pPlayerVehicle) return false;
+  return pPlayerVehicle(-1, false) != nullptr;
 }
 
 bool getHeading(float* h) {
