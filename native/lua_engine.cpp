@@ -67,6 +67,7 @@ std::vector<FrameCb> g_frameCbs;
 
 std::atomic<int> g_fps{0};
 std::atomic<int> g_taskCount{0};
+std::atomic<int> g_ready{0};          // oyuncu oyunda mi (arayuz izin istegini buna bakar)
 int g_ticks = 0;
 double g_fpsNext = 0;
 
@@ -570,7 +571,7 @@ void uiEvent(const std::string& kind, const std::string& id, const std::string& 
 }
 
 std::string stats() {
-  return std::to_string(g_fps.load()) + "|" + std::to_string(g_taskCount.load());
+  return std::to_string(g_fps.load()) + "|" + std::to_string(g_taskCount.load()) + "|" + std::to_string(g_ready.load());
 }
 
 void runBuiltin(const std::string& name) {
@@ -618,6 +619,7 @@ void tick() {
   ++g_ticks;
   if (t >= g_fpsNext) { g_fps = g_ticks; g_ticks = 0; g_fpsNext = t + 1.0; }
   g_taskCount = (int)g_tasks.size();
+  g_ready = game::playerReady() ? 1 : 0;
 
   if (g_neverWanted && t >= g_nextWanted) {
     g_nextWanted = t + 0.1;

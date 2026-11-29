@@ -112,8 +112,6 @@ public final class UI {
         prefs = act.getSharedPreferences("sexecutor", Context.MODE_PRIVATE);
         Kit.accent = prefs.getInt("accent", Kit.accent);
         tabs.add(new Tab("script1.lua", DEFAULT_CODE));
-        requestStorage();
-
         root = new FrameLayout(act);
         act.addContentView(root, new ViewGroup.LayoutParams(MATCH, MATCH));
         buildPanel();
@@ -126,12 +124,16 @@ public final class UI {
         Native.log("arayuz hazir");
     }
 
-    private static void requestStorage() {
+    private static int inGameTicks = 0;
+
+    /** Depolama iznini oyuna girdikten sonra, kurulum basina yalnizca bir kez ister. */
+    private static void maybeAskStorage() {
         if (Build.VERSION.SDK_INT < 23) return;
+        if (prefs.getBoolean("askedStorage", false)) return;
         String w = "android.permission.WRITE_EXTERNAL_STORAGE";
-        if (act.checkSelfPermission(w) != PackageManager.PERMISSION_GRANTED) {
-            act.requestPermissions(new String[]{w, "android.permission.READ_EXTERNAL_STORAGE"}, 4242);
-        }
+        if (act.checkSelfPermission(w) == PackageManager.PERMISSION_GRANTED) return;
+        prefs.edit().putBoolean("askedStorage", true).apply();
+        act.requestPermissions(new String[]{w}, 4242);
     }
 
     /** Klavye acilinca arayuz yukari kalksin. */
@@ -163,13 +165,19 @@ public final class UI {
     };
 
     private static void slowTick() {
-        if (!panelOpen) return;
-        if (page == 1 && stFps != null) {
-            String[] s = Native.stats().split("\\|");
-            if (s.length == 2) {
-                stFps.setText(s[0] + " FPS");
-                stTasks.setText(s[1] + " görev");
+        String[] s = Native.stats().split("\\|");
+        if (s.length >= 3) {
+            // oyuncu ~5 sn oyunda kaldiysa izin iste (acilista degil)
+            if ("1".equals(s[2])) {
+                if (++inGameTicks == 8) maybeAskStorage();
+            } else {
+                inGameTicks = 0;
             }
+        }
+        if (!panelOpen) return;
+        if (page == 1 && stFps != null && s.length >= 2) {
+            stFps.setText(s[0] + " FPS");
+            stTasks.setText(s[1] + " görev");
         }
         if (page == 3 && consoleTv != null) {
             String log = Native.getLog();
