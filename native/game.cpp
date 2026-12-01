@@ -37,6 +37,7 @@ FindPlayerCoors_t   pPlayerCoors   = nullptr;
 FindPlayerHeading_t pPlayerHeading = nullptr;
 FindPlayerVehicle_t pPlayerVehicle = nullptr;
 PedTeleport_t pTeleport = nullptr;
+int* pFocus = nullptr;   // CWorld::PlayerInFocus
 void*           g_gameProcess  = nullptr;
 
 // Silah tipi -> model id. Model yuklu degilken silah verilirse elde gorunmez ve atesle oyun coker.
@@ -88,6 +89,14 @@ const int kCheatN = (int)(sizeof(kCheats) / sizeof(kCheats[0]));
 
 void* playerPed() { return pFindPlayerPed ? pFindPlayerPed(-1) : nullptr; }
 
+// Bazi FindPlayer* fonksiyonlari -1'i "odaktaki oyuncu" diye cevirmiyor ve Players[-1]'e
+// erisip cokuyor (crash.txt: FindPlayerHeading). Bu yuzden gercek oyuncu numarasini veriyoruz.
+int playerIdx() {
+  if (!pFocus) return 0;
+  int v = *pFocus;
+  return (v >= 0 && v < 4) ? v : 0;
+}
+
 }  // namespace
 
 namespace game {
@@ -111,6 +120,7 @@ bool init() {
   pPlayerHeading = (FindPlayerHeading_t)sym("_Z17FindPlayerHeadingi");
   pPlayerVehicle = (FindPlayerVehicle_t)sym("_Z17FindPlayerVehicleib");
   pTeleport      = (PedTeleport_t)sym("_ZN4CPed8TeleportE7CVectorh");
+  pFocus         = (int*)sym("_ZN6CWorld13PlayerInFocusE");
   g_gameProcess  = sym("_ZN5CGame7ProcessEv");
 
   g_resolved = (g_gameProcess && pFindPlayerPed);
@@ -172,7 +182,7 @@ bool spawnCar(int model) {
 
 bool getSpeed(float out[3]) {
   if (!playerReady() || !pPlayerSpeed) return false;
-  float* v = pPlayerSpeed(-1);
+  float* v = pPlayerSpeed(playerIdx());
   if (!v) return false;
   out[0] = v[0]; out[1] = v[1]; out[2] = v[2];
   return true;
@@ -188,7 +198,7 @@ bool setSpeed(float x, float y, float z) {
   if (z > 2.0f) z = 2.0f;
   if (z < -2.0f) z = -2.0f;
   crash::step("setSpeed: FindPlayerSpeed");
-  float* v = pPlayerSpeed(-1);
+  float* v = pPlayerSpeed(playerIdx());
   if (!v) return false;
   v[0] = x; v[1] = y; v[2] = z;
   return true;
@@ -196,7 +206,8 @@ bool setSpeed(float x, float y, float z) {
 
 bool getPos(float out[3]) {
   if (!playerReady() || !pPlayerCoors) return false;
-  pPlayerCoors(out, -1);
+  crash::step("getPos: FindPlayerCoors");
+  pPlayerCoors(out, playerIdx());
   return true;
 }
 
@@ -212,13 +223,13 @@ bool teleport(float x, float y, float z) {
 
 bool inCar() {
   if (!playerReady() || !pPlayerVehicle) return false;
-  return pPlayerVehicle(-1, false) != nullptr;
+  return pPlayerVehicle(playerIdx(), false) != nullptr;
 }
 
 bool getHeading(float* h) {
   if (!playerReady() || !pPlayerHeading) return false;
   crash::step("getHeading: FindPlayerHeading");
-  float r = pPlayerHeading(-1);
+  float r = pPlayerHeading(playerIdx());
   if (!std::isfinite(r)) return false;
   *h = r;
   return true;
