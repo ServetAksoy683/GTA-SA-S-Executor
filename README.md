@@ -86,3 +86,14 @@ Lua: `replaceCar(model, dff, txd)`, `restoreCar(model)`.
 `main()` otomatik baslar; `require("imgui")` ve `require("encoding")` calisir; `getCharCoordinates`, `getCharHeading`,
 `isCharInAnyCar`, `isPlayerPlaying` gibi MoonLoader fonksiyonlari tanimli. Dokunmatik icin `ui_hold(etiket)` (basili tutma)
 ve `ui_same_line()` eklendi. Ornekler: `lua/09_fly_gui.lua`, `lua/10_imgui_uyumlu_ornek.lua`.
+
+## Cokme raporu (Faz 3c)
+Oyun ya da eklenti icinde bir cokme olursa `/sdcard/S-Executor/crash.txt` dosyasina rapor yazilir: sinyal, hata adresi,
+pc/lr adreslerinin fonksiyon adlari, yigin taramasi ve "son islem" izi. Ek olarak `log.txt` her satiri aninda diske yazar
+(`cars:` ve `[lua]` satirlari). Bir sey oyunu atarsa bu iki dosyayi gonder.
+
+## MoonLoader uyumlulugu
+`vkeys`, `encoding`, `imgui` modulleri; `main()`; `isKeyDown/wasKeyPressed` (ekranda "Sanal Tuslar" penceresi);
+`setCharCoordinates`, `getCharCoordinates`, `getActiveCameraCoordinates` (yaklasik), `printStringNow`, `lua_thread`, `bit`.
+Desteklenmeyenler: `ffi`, `lib.samp.*`, imgui metin girisi, gercek kamera matrisi, `setCharHeading`.
+Ornek: `lua/11_fly_ui_moonloader.lua`.

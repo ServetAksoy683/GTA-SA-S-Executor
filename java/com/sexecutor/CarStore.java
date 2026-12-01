@@ -25,6 +25,7 @@ final class CarStore {
         File dff;
         File txd;          // yoksa null
         int model;         // 400..611, bilinmiyorsa -1
+        boolean tex;       // TXD (doku) da uygulansin mi; varsayilan kapali
         boolean active;
     }
 
@@ -59,7 +60,7 @@ final class CarStore {
             if (!dir.isDirectory()) continue;
             File[] fs = dir.listFiles();
             if (fs == null) continue;
-            Map<String, Integer> meta = readMeta(dir);
+            Map<String, int[]> meta = readMeta(dir);
             ArrayList<Car> inDir = new ArrayList<Car>();
             for (File f : fs) {
                 String n = f.getName();
@@ -71,8 +72,9 @@ final class CarStore {
                 for (File t : fs) {
                     if (t.getName().equalsIgnoreCase(c.base + ".txd")) c.txd = t;
                 }
-                Integer m = meta.get(c.base);
-                c.model = m != null ? m : Vehicles.idOf(c.base);
+                int[] m = meta.get(c.base);
+                c.model = (m != null && m[0] >= 400) ? m[0] : Vehicles.idOf(c.base);
+                c.tex = m != null && m[1] == 1;
                 String path = active.get(c.model);
                 c.active = path != null && path.equals(f.getAbsolutePath());
                 inDir.add(c);
@@ -85,8 +87,8 @@ final class CarStore {
         return out;
     }
 
-    private static Map<String, Integer> readMeta(File dir) {
-        HashMap<String, Integer> m = new HashMap<String, Integer>();
+    private static Map<String, int[]> readMeta(File dir) {
+        HashMap<String, int[]> m = new HashMap<String, int[]>();
         File f = new File(dir, "meta.txt");
         if (!f.exists()) return m;
         BufferedReader r = null;
@@ -95,7 +97,10 @@ final class CarStore {
             String line;
             while ((line = r.readLine()) != null) {
                 String[] p = line.split("\\|");
-                if (p.length >= 2) m.put(p[0], Integer.parseInt(p[1].trim()));
+                if (p.length >= 2) {
+                    int tex = p.length >= 3 ? Integer.parseInt(p[2].trim()) : 0;
+                    m.put(p[0], new int[]{Integer.parseInt(p[1].trim()), tex});
+                }
             }
         } catch (Exception ignored) {
         } finally {
@@ -104,11 +109,13 @@ final class CarStore {
         return m;
     }
 
-    private static void writeMeta(File dir, Map<String, Integer> meta) {
+    private static void writeMeta(File dir, Map<String, int[]> meta) {
         try {
             FileOutputStream out = new FileOutputStream(new File(dir, "meta.txt"));
             StringBuilder sb = new StringBuilder();
-            for (Map.Entry<String, Integer> e : meta.entrySet()) sb.append(e.getKey()).append('|').append(e.getValue()).append('\n');
+            for (Map.Entry<String, int[]> e : meta.entrySet()) {
+                sb.append(e.getKey()).append('|').append(e.getValue()[0]).append('|').append(e.getValue()[1]).append('\n');
+            }
             out.write(sb.toString().getBytes("UTF-8"));
             out.close();
         } catch (Exception ignored) { }
@@ -175,20 +182,31 @@ final class CarStore {
     static void setActive(Car c, boolean on) {
         if (on) {
             if (c.model < 400 || c.model > 611) return;
-            Native.carSet(c.model, c.dff.getAbsolutePath(), c.txd != null ? c.txd.getAbsolutePath() : "");
+            String txd = (c.tex && c.txd != null) ? c.txd.getAbsolutePath() : "";
+            Native.carSet(c.model, c.dff.getAbsolutePath(), txd);
         } else if (c.model >= 400) {
             Native.carClear(c.model);
         }
     }
 
+    private static void saveCarMeta(Car c) {
+        Map<String, int[]> meta = readMeta(c.dir);
+        meta.put(c.base, new int[]{c.model, c.tex ? 1 : 0});
+        writeMeta(c.dir, meta);
+    }
+
     static void setModel(Car c, int model) {
         boolean wasActive = c.active;
         if (wasActive) setActive(c, false);
-        Map<String, Integer> meta = readMeta(c.dir);
-        meta.put(c.base, model);
-        writeMeta(c.dir, meta);
         c.model = model;
+        saveCarMeta(c);
         if (wasActive) setActive(c, true);
+    }
+
+    static void setTex(Car c, boolean tex) {
+        c.tex = tex;
+        saveCarMeta(c);
+        if (c.active) setActive(c, true);
     }
 
     static void delete(Car c) {

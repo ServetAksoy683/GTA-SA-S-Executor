@@ -886,7 +886,8 @@ public final class UI {
         }));
         col.addView(head);
         col.addView(Kit.text("Aktif edilen araç, o model oyunda bir sonraki yüklenişinde devreye girer. "
-                + "Hemen görünmezse oyunu kapatıp aç. Çok büyük (15 MB+) modeller oyunu yavaşlatabilir.",
+                + "Hemen görünmezse oyunu kapatıp aç. İlk denemede DOKU kapalı kalsın (sadece model değişir); "
+                + "PC dokuları Android'de oyunu çökertebilir. Çok büyük (15 MB+) modeller oyunu yavaşlatabilir.",
                 12, Kit.SUB, false));
 
         ScrollView sv = new ScrollView(act);
@@ -937,6 +938,16 @@ public final class UI {
                     Native.run("spawn", "spawnCar(" + c.model + ")");
                 }
             }), Kit.lpm(WRAP, WRAP, 0f, 0, 0, 8, 0));
+            if (c.txd != null) {
+                btns.addView(Kit.pill(c.tex ? "DOKU: AÇIK" : "DOKU: KAPALI", c.tex ? Kit.accent : Kit.CARD2,
+                        c.tex ? Color.WHITE : Kit.TEXT, new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        CarStore.setTex(c, !c.tex);
+                        Kit.toast(!c.tex ? "Doku kapatıldı" : "Doku açıldı (çökerse kapat)");
+                        showPage(3);
+                    }
+                }), Kit.lpm(WRAP, WRAP, 0f, 0, 0, 8, 0));
+            }
             btns.addView(Kit.pill("HEDEF", Kit.CARD2, Kit.TEXT, new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     showVehiclePicker(new Callback() {

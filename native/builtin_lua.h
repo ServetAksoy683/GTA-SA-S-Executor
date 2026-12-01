@@ -128,63 +128,220 @@ static const char* kPrelude = R"LUA(
 PLAYER_PED = 0
 PLAYER_HANDLE = 0
 
+-- ------------------------------------------------------------------ LuaJIT / eski Lua uyumu
+unpack = unpack or table.unpack
+loadstring = loadstring or load
+math.atan2 = math.atan2 or function(y, x) return math.atan(y, x) end
+math.pow = math.pow or function(a, b) return a ^ b end
+math.mod = math.mod or math.fmod
+table.getn = table.getn or function(t) return #t end
+bit = bit or {
+    band = function(a, b) return a & b end,
+    bor = function(a, b) return a | b end,
+    bxor = function(a, b) return a ~ b end,
+    bnot = function(a) return ~a end,
+    lshift = function(a, n) return a << n end,
+    rshift = function(a, n) return a >> n end,
+    tobit = function(a) return a end,
+}
+
+-- ------------------------------------------------------------------ script bilgisi
 function script_name() end
 function script_author() end
 function script_version() end
+function script_version_number() end
 function script_description() end
 function script_dependencies() end
+function script_properties() end
+function thisScript()
+    return { name = "S-Executor", authors = {}, version = "1", unload = function() end }
+end
+
+lua_thread = {
+    create = function(fn, ...) local args = { ... }; spawn(function() fn(unpack(args)) end) end,
+    create_suspended = function(fn) return { run = function(_, ...) local args = { ... }; spawn(function() fn(unpack(args)) end) end } end,
+}
+
+-- ------------------------------------------------------------------ oyuncu / karakter
 function isPlayerPlaying() return isReady() end
 function isSampAvailable() return false end
-function isKeyDown() return false end        -- dokunmatik cihazda klavye yok
-function isKeyJustPressed() return false end
+function doesCharExist() return isReady() end
+function isCharInAnyCar() return inCar() end
 function getCharCoordinates() return getPos() end
 function getCharHeading() return math.deg(getHeading()) end
-function isCharInAnyCar() return inCar() end
-function printString(text) print(text) end
-function printStringNow(text) print(text) end
+function setCharCoordinates(_, x, y, z) return setPos(x, y, z) end
+function setCharCoordinatesNoOffset(_, x, y, z) return setPos(x, y, z) end
+function setCharHeading() end                       -- desteklenmiyor (oyun ayarlayici sunmuyor)
+function giveWeaponToChar(_, weapon, ammo) return giveWeapon(weapon, ammo) end
+function addScore(_, amount) return addMoney(amount) end
+function alterWantedLevel(_, level) return setWanted(level) end
+function clearWantedLevel() return setWanted(0) end
+function getGameTimer() return math.floor(os.clock() * 1000) end
 
+-- Kamera: gercek kamera matrisi okunmuyor, oyuncunun bakis yonunden yaklasik hesaplanir.
+local function lookDir()
+    local h = getHeading()
+    return -math.sin(h), math.cos(h)
+end
+function getActiveCameraCoordinates()
+    local x, y, z = getPos()
+    local dx, dy = lookDir()
+    return x - dx * 6, y - dy * 6, z + 2
+end
+function getActiveCameraPointAt()
+    local x, y, z = getPos()
+    local dx, dy = lookDir()
+    return x + dx * 10, y + dy * 10, z + 1
+end
+
+-- ------------------------------------------------------------------ ekran mesaji
+local Msg = { text = nil, untilTime = 0 }
+function printStringNow(text, ms)
+    Msg.text = (tostring(text):gsub("~.-~", ""))
+    Msg.untilTime = os.clock() + (ms or 1000) / 1000
+end
+printString = printStringNow
+register_frame("__mesaj", function()
+    if Msg.text and os.clock() < Msg.untilTime then
+        if ui_begin_window("Mesaj") then ui_text(Msg.text) end
+        ui_end_window()
+    end
+end)
+
+-- ------------------------------------------------------------------ vkeys
+package.preload["vkeys"] = function()
+    local vk = {
+        VK_LBUTTON = 1, VK_RBUTTON = 2, VK_CANCEL = 3, VK_MBUTTON = 4, VK_BACK = 8, VK_TAB = 9,
+        VK_RETURN = 13, VK_SHIFT = 16, VK_CONTROL = 17, VK_MENU = 18, VK_PAUSE = 19, VK_CAPITAL = 20,
+        VK_ESCAPE = 27, VK_SPACE = 32, VK_PRIOR = 33, VK_NEXT = 34, VK_END = 35, VK_HOME = 36,
+        VK_LEFT = 37, VK_UP = 38, VK_RIGHT = 39, VK_DOWN = 40, VK_INSERT = 45, VK_DELETE = 46,
+        VK_LSHIFT = 160, VK_RSHIFT = 161, VK_LCONTROL = 162, VK_RCONTROL = 163, VK_LMENU = 164, VK_RMENU = 165,
+        VK_MULTIPLY = 106, VK_ADD = 107, VK_SUBTRACT = 109, VK_DIVIDE = 111,
+    }
+    for i = 0, 9 do vk["VK_" .. i] = 48 + i; vk["VK_NUMPAD" .. i] = 96 + i end
+    for i = 0, 25 do vk["VK_" .. string.char(65 + i)] = 65 + i end
+    for i = 1, 12 do vk["VK_F" .. i] = 111 + i end
+    local names = {}
+    for name, id in pairs(vk) do names[id] = names[id] or name:gsub("^VK_", "") end
+    vk.id_to_name = function(id) return names[id] or tostring(id) end
+    vk.key_names = names
+    return vk
+end
+
+-- ------------------------------------------------------------------ sanal tuslar
+-- Dokunmatik ekranda klavye yok: script isKeyDown/wasKeyPressed ile hangi tuslari soruyorsa
+-- ekranda "Sanal Tuşlar" penceresi cikar; basili tutunca o tus basili sayilir.
+local Keys = { used = false, queried = {}, held = {}, prev = {}, latch = {} }
+local keyNames
+
+local function keyLabel(vk)
+    if not keyNames then keyNames = require("vkeys").key_names end
+    return keyNames[vk] or tostring(vk)
+end
+
+function isKeyDown(vk)
+    Keys.used = true
+    Keys.queried[vk] = true
+    return Keys.held[vk] == true
+end
+
+function wasKeyPressed(vk)
+    Keys.used = true
+    Keys.queried[vk] = true
+    if Keys.latch[vk] then Keys.latch[vk] = nil; return true end
+    return false
+end
+isKeyJustPressed = wasKeyPressed
+function wasKeyReleased() return false end
+
+register_frame("__sanal_tuslar", function()
+    if not Keys.used then return end
+    local list = {}
+    for vk in pairs(Keys.queried) do list[#list + 1] = vk end
+    if #list == 0 then return end
+    table.sort(list)
+    if ui_begin_window("Sanal Tuşlar") then
+        ui_text("Script bu tuşları kullanıyor:")
+        for i, vk in ipairs(list) do
+            local down = ui_hold(keyLabel(vk))
+            Keys.held[vk] = down
+            if down and not Keys.prev[vk] then Keys.latch[vk] = true end
+            Keys.prev[vk] = down
+            if i % 3 ~= 0 and i < #list then ui_same_line() end
+        end
+        ui_end_window()
+    else
+        for vk in pairs(Keys.held) do Keys.held[vk] = false end
+    end
+end)
+
+-- ------------------------------------------------------------------ encoding
 package.preload["encoding"] = function()
     local utf8 = setmetatable({}, { __call = function(_, s) return s end })
     function utf8:encode(s) return s end
     function utf8:decode(s) return s end
-    return { default = "UTF-8", UTF8 = utf8, CP1254 = utf8 }
+    return { default = "UTF-8", UTF8 = utf8, CP1254 = utf8, CP1251 = utf8 }
 end
 
--- imgui uyumlulugu: Begin/Text/Button/Checkbox/SliderFloat S-Executor penceresine cizilir
+-- ------------------------------------------------------------------ imgui
+-- Begin/Text/Button/Checkbox/SliderFloat... S-Executor penceresine cizilir.
 package.preload["imgui"] = function()
     local imgui = {
         Process = true,
         Cond = setmetatable({}, { __index = function() return 0 end }),
         WindowFlags = setmetatable({}, { __index = function() return 0 end }),
+        Col = setmetatable({}, { __index = function() return 0 end }),
+        StyleVar = setmetatable({}, { __index = function() return 0 end }),
         new = {},
     }
 
     local function getv(ref)
+        if type(ref) ~= "table" then return ref end
         if ref.v ~= nil then return ref.v end
         return ref[0]
     end
     local function setv(ref, value)
+        if type(ref) ~= "table" then return end
         if ref.v ~= nil then ref.v = value else ref[0] = value end
     end
 
     function imgui.ImVec2(x, y) return { x = x or 0, y = y or 0 } end
     function imgui.ImVec4(r, g, b, a) return { x = r, y = g, z = b, w = a } end
+    function imgui.ImColor(r, g, b, a) return { r = r, g = g, b = b, a = a } end
     function imgui.ImBool(value) return { v = value and true or false } end
     function imgui.ImFloat(value) return { v = value or 0 } end
+    function imgui.ImInt(value) return { v = value or 0 } end
+    function imgui.ImBuffer(text) return { v = text or "" } end
     function imgui.new.bool(value) return { [0] = value and true or false } end
     function imgui.new.float(value) return { [0] = value or 0 } end
+    function imgui.new.int(value) return { [0] = value or 0 } end
 
-    function imgui.SetNextWindowPos() end
-    function imgui.SetNextWindowSize() end
-    function imgui.Spacing() end
-    function imgui.Begin(title) return ui_begin_window(title) end
+    local userClosed = {}
+    function imgui.Begin(title, open)
+        local tracked = type(open) == "table"
+        if tracked and getv(open) == false then return false end
+        if userClosed[title] then
+            userClosed[title] = nil
+            ui_reopen_window(title)
+        end
+        local visible = ui_begin_window(title)
+        if not visible and tracked and ui_window_closed(title) then
+            userClosed[title] = true
+            setv(open, false)
+        end
+        return visible
+    end
     function imgui.End() ui_end_window() end
-    function imgui.Text(text) ui_text(text) end
-    function imgui.TextWrapped(text) ui_text(text) end
-    function imgui.TextColored(_, text) ui_text(text) end
+
+    function imgui.Text(text) ui_text(tostring(text)) end
+    imgui.TextWrapped = imgui.Text
+    imgui.TextDisabled = imgui.Text
+    function imgui.TextColored(_, text) ui_text(tostring(text)) end
+    function imgui.LabelText(label, text) ui_text(label .. ": " .. tostring(text)) end
     function imgui.Separator() ui_separator() end
     function imgui.SameLine() ui_same_line() end
     function imgui.Button(label) return ui_button(label) end
+    function imgui.SmallButton(label) return ui_button(label) end
 
     function imgui.Checkbox(label, ref)
         local old = getv(ref) and true or false
@@ -199,7 +356,47 @@ package.preload["imgui"] = function()
         if new ~= old then setv(ref, new) end
         return new ~= old
     end
-    imgui.SliderInt = imgui.SliderFloat
+    imgui.DragFloat = imgui.SliderFloat
+    function imgui.SliderInt(label, ref, min, max)
+        local old = getv(ref) or min
+        local new = math.floor(ui_slider(string.format("%s: %d", label, old), old, min, max) + 0.5)
+        if new ~= old then setv(ref, new) end
+        return new ~= old
+    end
+    imgui.DragInt = imgui.SliderInt
+
+    function imgui.RadioButton(label, ref, value)
+        local selected = getv(ref) == value
+        if ui_button((selected and "(o) " or "( ) ") .. label) then
+            setv(ref, value)
+            return true
+        end
+        return false
+    end
+
+    function imgui.CollapsingHeader(label) ui_header(label); return true end
+    function imgui.BeginChild() return true end
+    function imgui.EndChild() end
+    function imgui.TreeNode(label) ui_header(label); return true end
+    function imgui.TreePop() end
+    function imgui.InputText() return false end      -- metin girisi desteklenmiyor
+    function imgui.Combo() return false end
+
+    -- bicimlendirme cagrilari: etkisiz
+    for _, name in ipairs({
+        "SetNextWindowPos", "SetNextWindowSize", "SetNextWindowFocus", "SetWindowSize", "SetWindowPos",
+        "Spacing", "NewLine", "Indent", "Unindent", "PushItemWidth", "PopItemWidth", "PushID", "PopID",
+        "PushStyleColor", "PopStyleColor", "PushStyleVar", "PopStyleVar", "SetCursorPos", "SetCursorPosX",
+        "SetCursorPosY", "SetTooltip", "SetItemDefaultFocus", "ShowCursor",
+    }) do
+        imgui[name] = function() end
+    end
+    function imgui.IsItemHovered() return false end
+    function imgui.GetWindowWidth() return 300 end
+    function imgui.GetWindowHeight() return 300 end
+    function imgui.CalcItemWidth() return 200 end
+    function imgui.GetCursorPos() return imgui.ImVec2(0, 0) end
+    function imgui.GetIO() return { DisplaySize = imgui.ImVec2(1920, 1080), Fonts = {} } end
 
     register_frame("imgui", function()
         if imgui.Process ~= false and imgui.OnDrawFrame then imgui.OnDrawFrame() end

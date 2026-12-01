@@ -3,6 +3,7 @@
 #include "log.h"
 #include "builtin_lua.h"
 #include "cars.h"
+#include "crash.h"
 
 extern "C" {
 #include "lua.h"
@@ -403,6 +404,22 @@ int l_ui_same_line(lua_State*) {
   return 0;
 }
 
+int l_setPos(lua_State* S) {
+  float x = (float)luaL_checknumber(S, 1);
+  float y = (float)luaL_checknumber(S, 2);
+  float z = (float)luaL_checknumber(S, 3);
+  lua_pushboolean(S, game::teleport(x, y, z));
+  return 1;
+}
+
+// ui_reopen_window(baslik): X ile kapatilmis pencereyi yeniden acilabilir yapar
+int l_ui_reopen_window(lua_State* S) {
+  std::string title = cleanText(luaL_checkstring(S, 1));
+  std::lock_guard<std::mutex> l(g_uiMu);
+  g_closedWins.erase(title);
+  return 0;
+}
+
 int l_inCar(lua_State* S) { lua_pushboolean(S, game::inCar()); return 1; }
 
 int l_replaceCar(lua_State* S) {
@@ -563,7 +580,8 @@ bool init() {
   mkdirs(g_base + "/scripts");
   mkdirs(g_base + "/autorun");
   slog::setFile(g_base + "/log.txt");
-  LOGI("S-Executor 0.3 | klasor: %s", g_base.c_str());
+  crash::setFile(g_base + "/crash.txt");
+  LOGI("S-Executor 0.4 | klasor: %s", g_base.c_str());
 
   L = luaL_newstate();
   if (!L) return false;
@@ -601,11 +619,13 @@ bool init() {
   reg("ui_hold", l_ui_hold);
   reg("ui_same_line", l_ui_same_line);
   reg("inCar", l_inCar);
+  reg("setPos", l_setPos);
+  reg("ui_reopen_window", l_ui_reopen_window);
   reg("replaceCar", l_replaceCar);
   reg("restoreCar", l_restoreCar);
   reg("runBuiltin", l_runBuiltin);
 
-  lua_pushstring(L, "0.3");
+  lua_pushstring(L, "0.4");
   lua_setglobal(L, "S_VERSION");
   lua_pushstring(L, g_base.c_str());
   lua_setglobal(L, "S_DIR");

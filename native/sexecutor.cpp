@@ -6,6 +6,7 @@
 #include <atomic>
 #include "game.h"
 #include "cars.h"
+#include "crash.h"
 #include "hook.h"
 #include "lua_engine.h"
 #include "ui_bridge.h"
@@ -42,6 +43,7 @@ std::atomic<bool> g_started{false};
 
 void boot() {
   if (g_started.exchange(true)) return;
+  crash::install();
   ui::captureEarly();
   pthread_t t;
   pthread_create(&t, nullptr, bootThread, nullptr);
@@ -53,7 +55,9 @@ void boot() {
 // Hem System.loadLibrary (JNI_OnLoad) hem de DT_NEEDED (constructor) ile yuklenebilir.
 __attribute__((constructor)) static void sexecutor_ctor() { boot(); }
 
-extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM*, void*) {
+extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
+  ui::setVm(vm);        // System.loadLibrary("sexecutor") ile yuklendiyse kesin JavaVM + dogru class loader
+  ui::captureEarly();
   boot();
   return JNI_VERSION_1_6;
 }

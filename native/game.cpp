@@ -1,5 +1,7 @@
 #include "game.h"
+#include "crash.h"
 #include "log.h"
+#include <cmath>
 #include <dlfcn.h>
 #include <cstring>
 
@@ -19,6 +21,7 @@ typedef float* (*FindPlayerSpeed_t)(int);
 typedef void (*FindPlayerCoors_t)(float*, int);   // CVector sret: r0 = cikis, r1 = playerId
 typedef float (*FindPlayerHeading_t)(int);
 typedef void* (*FindPlayerVehicle_t)(int, bool);
+typedef void (*PedTeleport_t)(void*, float, float, float, unsigned char);   // CVector r1-r3, uchar yigin
 
 FindPlayerPed_t pFindPlayerPed = nullptr;
 SetWanted_t     pSetWanted     = nullptr;
@@ -33,6 +36,7 @@ FindPlayerSpeed_t   pPlayerSpeed   = nullptr;
 FindPlayerCoors_t   pPlayerCoors   = nullptr;
 FindPlayerHeading_t pPlayerHeading = nullptr;
 FindPlayerVehicle_t pPlayerVehicle = nullptr;
+PedTeleport_t pTeleport = nullptr;
 void*           g_gameProcess  = nullptr;
 
 // Silah tipi -> model id. Model yuklu degilken silah verilirse elde gorunmez ve atesle oyun coker.
@@ -106,6 +110,7 @@ bool init() {
   pPlayerCoors   = (FindPlayerCoors_t)sym("_Z15FindPlayerCoorsi");
   pPlayerHeading = (FindPlayerHeading_t)sym("_Z17FindPlayerHeadingi");
   pPlayerVehicle = (FindPlayerVehicle_t)sym("_Z17FindPlayerVehicleib");
+  pTeleport      = (PedTeleport_t)sym("_ZN4CPed8TeleportE7CVectorh");
   g_gameProcess  = sym("_ZN5CGame7ProcessEv");
 
   g_resolved = (g_gameProcess && pFindPlayerPed);
@@ -128,6 +133,7 @@ bool setWanted(int level) {
 bool giveWeapon(int id, unsigned ammo) {
   void* p = playerPed();
   if (!p || !pGiveWeapon || id < 1 || id > 46) return false;
+  crash::step("giveWeapon: model isteniyor");
   int model = kWeaponModel[id];
   if (model > 0 && pRequestModel) {
     // Modeli iste, yuklenmesini bekle ve bellekte tut (GAME_REQUIRED = 2); sonra silahi ver.
@@ -135,7 +141,9 @@ bool giveWeapon(int id, unsigned ammo) {
     if (pLoadRequested) pLoadRequested();
     if (pFlushChannels) pFlushChannels();
   }
+  crash::step("giveWeapon: GiveWeapon");
   pGiveWeapon(p, id, ammo, false);
+  crash::step("giveWeapon: bitti");
   return true;
 }
 
@@ -156,7 +164,9 @@ bool addMoney(long amount) {
 
 bool spawnCar(int model) {
   if (!playerReady() || !pVehicleCheat || model < 400 || model > 611) return false;
+  crash::step("spawnCar: VehicleCheat");
   pVehicleCheat(model);
+  crash::step("spawnCar: bitti");
   return true;
 }
 
@@ -170,6 +180,14 @@ bool getSpeed(float out[3]) {
 
 bool setSpeed(float x, float y, float z) {
   if (!playerReady() || !pPlayerSpeed) return false;
+  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) { LOGE("setSpeed: gecersiz deger (NaN/sonsuz) reddedildi"); return false; }
+  if (x > 2.0f) x = 2.0f;
+  if (x < -2.0f) x = -2.0f;      // asiri hiz fizigi bozar
+  if (y > 2.0f) y = 2.0f;
+  if (y < -2.0f) y = -2.0f;
+  if (z > 2.0f) z = 2.0f;
+  if (z < -2.0f) z = -2.0f;
+  crash::step("setSpeed: FindPlayerSpeed");
   float* v = pPlayerSpeed(-1);
   if (!v) return false;
   v[0] = x; v[1] = y; v[2] = z;
@@ -182,6 +200,16 @@ bool getPos(float out[3]) {
   return true;
 }
 
+bool teleport(float x, float y, float z) {
+  void* p = playerPed();
+  if (!p || !pTeleport) return false;
+  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return false;
+  if (inCar()) return false;                       // aracta ped'i isinlamak bozar
+  crash::step("teleport: CPed::Teleport");
+  pTeleport(p, x, y, z, 0);
+  return true;
+}
+
 bool inCar() {
   if (!playerReady() || !pPlayerVehicle) return false;
   return pPlayerVehicle(-1, false) != nullptr;
@@ -189,7 +217,10 @@ bool inCar() {
 
 bool getHeading(float* h) {
   if (!playerReady() || !pPlayerHeading) return false;
-  *h = pPlayerHeading(-1);
+  crash::step("getHeading: FindPlayerHeading");
+  float r = pPlayerHeading(-1);
+  if (!std::isfinite(r)) return false;
+  *h = r;
   return true;
 }
 

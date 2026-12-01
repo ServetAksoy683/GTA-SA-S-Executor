@@ -263,6 +263,10 @@ void* uiThread(void*) {
 
 namespace ui {
 
+void setVm(void* javaVm) {
+  if (javaVm) g_vm = (JavaVM*)javaVm;
+}
+
 void captureEarly() {
   if (kUiDexLen == 0) return;
   JNIEnv* env = currentEnv();

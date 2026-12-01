@@ -1,4 +1,5 @@
 #include "cars.h"
+#include "crash.h"
 #include "hook.h"
 #include "log.h"
 #include <dlfcn.h>
@@ -95,7 +96,7 @@ bool mergeTxd(void* curDict, const std::string& path) {
   for (void* t : texs) {
     const char* name = (const char*)t + 0x10;      // RwTexture::name
     void* old = fFindTex(curDict, name);
-    if (old) { fRemoveTex(old); fTexDestroy(old); }
+    if (old) fRemoveTex(old);   // yok etme: orijinal klibin referanslari kalabilir (sizdirmak guvenli)
     fAddTex(curDict, t);
   }
   fTxdDestroy(ours);   // bosalan sozluk
@@ -137,16 +138,23 @@ void hook_SetClump(void* thiz, void* clump) {
     }
     if (have) {
       markStart();
+      crash::step("cars: model degisimi basladi");
       void* cur = fGetCurrent();
       if (!e.txd.empty()) {
         if (!cur) LOGE("cars: aktif doku sozlugu yok, TXD atlandi (model %d)", id);
-        else if (!mergeTxd(cur, e.txd)) LOGE("cars: TXD okunamadi: %s", e.txd.c_str());
+        else {
+          crash::step("cars: TXD birlestiriliyor");
+          LOGI("cars: model %d TXD birlestiriliyor", id);
+          if (!mergeTxd(cur, e.txd)) LOGE("cars: TXD okunamadi: %s", e.txd.c_str());
+        }
       }
+      crash::step("cars: DFF okunuyor");
+      LOGI("cars: model %d DFF okunuyor", id);
       void* repl = loadClump(e.dff);
       if (repl) {
-        fClumpDestroy(clump);
-        clump = repl;
-        LOGI("cars: model %d degistirildi", id);
+        clump = repl;   // orijinal klibi yok etmiyoruz (cagiran hala kullaniyor olabilir)
+        crash::step("cars: orijinal SetClump cagriliyor");
+        LOGI("cars: model %d yeni klip hazir, SetClump cagriliyor", id);
       } else {
         LOGE("cars: DFF okunamadi: %s", e.dff.c_str());
       }
