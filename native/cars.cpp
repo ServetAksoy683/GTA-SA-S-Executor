@@ -38,6 +38,7 @@ typedef void* (*RwTexDictRemove_t)(void*);
 typedef void* (*RwTexDictForAll_t)(const void*, void* (*)(void*, void*), void*);
 typedef int   (*RwTextureDestroy_t)(void*);
 typedef void  (*SetClump_t)(void*, void*);
+typedef void  (*ColSetModelInfo_t)(void*);   // CCollisionPlugin::SetModelInfo(CClumpModelInfo*)
 
 RwStreamOpen_t fOpen;
 RwStreamClose_t fClose;
@@ -52,6 +53,7 @@ RwTexDictAdd_t fAddTex;
 RwTexDictRemove_t fRemoveTex;
 RwTexDictForAll_t fForAll;
 RwTextureDestroy_t fTexDestroy;
+ColSetModelInfo_t fColSetModel;
 void** g_modelPtrs = nullptr;
 SetClump_t g_origSetClump = nullptr;
 
@@ -150,7 +152,11 @@ void hook_SetClump(void* thiz, void* clump) {
       }
       crash::step("cars: DFF okunuyor");
       LOGI("cars: model %d DFF okunuyor", id);
+      // Oyun kendi yuklemesinde okumadan once bunu yapip sonra sifirliyor. Yapmazsak DFF icindeki
+      // carpisma verisi SetColModel'i bos "this" ile cagirir ve oyun coker (crash.txt).
+      fColSetModel(thiz);
       void* repl = loadClump(e.dff);
+      fColSetModel(nullptr);
       if (repl) {
         clump = repl;   // orijinal klibi yok etmiyoruz (cagiran hala kullaniyor olabilir)
         crash::step("cars: orijinal SetClump cagriliyor");
@@ -225,10 +231,11 @@ bool install() {
   fRemoveTex = (RwTexDictRemove_t)S("_Z28RwTexDictionaryRemoveTextureP9RwTexture");
   fForAll = (RwTexDictForAll_t)S("_Z29RwTexDictionaryForAllTexturesPK15RwTexDictionaryPFP9RwTextureS3_PvES4_");
   fTexDestroy = (RwTextureDestroy_t)S("_Z16RwTextureDestroyP9RwTexture");
+  fColSetModel = (ColSetModelInfo_t)S("_ZN16CCollisionPlugin12SetModelInfoEP15CClumpModelInfo");
   g_modelPtrs = (void**)S("_ZN10CModelInfo16ms_modelInfoPtrsE");
   void* target = S("_ZN17CVehicleModelInfo8SetClumpEP7RpClump");
   if (!fOpen || !fClose || !fFindChunk || !fClumpRead || !fTxdRead || !fGetCurrent || !fClumpDestroy ||
-      !fTxdDestroy || !fFindTex || !fAddTex || !fRemoveTex || !fForAll || !fTexDestroy || !g_modelPtrs || !target) {
+      !fColSetModel || !fTxdDestroy || !fFindTex || !fAddTex || !fRemoveTex || !fForAll || !fTexDestroy || !g_modelPtrs || !target) {
     return false;
   }
   // SetClump ilk 8 bayt: push {r4-r7,lr}; add r7,sp,#12; str.w r8,[sp,#-4]!

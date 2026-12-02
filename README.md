@@ -97,3 +97,8 @@ pc/lr adreslerinin fonksiyon adlari, yigin taramasi ve "son islem" izi. Ek olara
 `setCharCoordinates`, `getCharCoordinates`, `getActiveCameraCoordinates` (yaklasik), `printStringNow`, `lua_thread`, `bit`.
 Desteklenmeyenler: `ffi`, `lib.samp.*`, imgui metin girisi, gercek kamera matrisi, `setCharHeading`.
 Ornek: `lua/11_fly_ui_moonloader.lua`.
+
+## Dosya kaydedici (files.txt)
+Oyun icinde libGTASA'nin acmaya calistigi dosya yollari (fopen/open/stat/opendir/asset) tekrarsiz olarak
+`/sdcard/S-Executor/files.txt`'ye yazilir; "OK" acildi, "YOK" bulunamadi. Oyunun Android/data/.../files/texdb
+gibi yerlerden dosya arayip aramadigini gormek icin. Sadece kayit tutar.

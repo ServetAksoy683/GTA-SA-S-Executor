@@ -25,6 +25,7 @@ add_library(sexecutor SHARED
   native/ui_bridge.cpp
   native/cars.cpp
   native/crash.cpp
+  native/diag.cpp
   native/log.cpp)
 target_include_directories(sexecutor PRIVATE native)
 target_link_libraries(sexecutor lua54 log dl)

@@ -4,6 +4,7 @@
 #include "builtin_lua.h"
 #include "cars.h"
 #include "crash.h"
+#include "diag.h"
 
 extern "C" {
 #include "lua.h"
@@ -581,7 +582,8 @@ bool init() {
   mkdirs(g_base + "/autorun");
   slog::setFile(g_base + "/log.txt");
   crash::setFile(g_base + "/crash.txt");
-  LOGI("S-Executor 0.4 | klasor: %s", g_base.c_str());
+  diag::init(g_base);
+  LOGI("S-Executor 0.5 | klasor: %s", g_base.c_str());
 
   L = luaL_newstate();
   if (!L) return false;
@@ -625,7 +627,7 @@ bool init() {
   reg("restoreCar", l_restoreCar);
   reg("runBuiltin", l_runBuiltin);
 
-  lua_pushstring(L, "0.4");
+  lua_pushstring(L, "0.5");
   lua_setglobal(L, "S_VERSION");
   lua_pushstring(L, g_base.c_str());
   lua_setglobal(L, "S_DIR");

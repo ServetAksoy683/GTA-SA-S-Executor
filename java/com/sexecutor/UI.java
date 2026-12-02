@@ -111,6 +111,13 @@ public final class UI {
         Kit.dp = act.getResources().getDisplayMetrics().density;
         prefs = act.getSharedPreferences("sexecutor", Context.MODE_PRIVATE);
         Kit.accent = prefs.getInt("accent", Kit.accent);
+        try {
+            java.io.File ext = act.getExternalFilesDir(null);
+            if (ext != null) {
+                new java.io.File(ext, "texdb").mkdirs();
+                new java.io.File(ext, "mods").mkdirs();
+            }
+        } catch (Throwable ignored) { }
         tabs.add(new Tab("script1.lua", DEFAULT_CODE));
         root = new FrameLayout(act);
         act.addContentView(root, new ViewGroup.LayoutParams(MATCH, MATCH));

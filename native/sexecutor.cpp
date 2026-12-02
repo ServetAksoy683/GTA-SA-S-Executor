@@ -7,6 +7,7 @@
 #include "game.h"
 #include "cars.h"
 #include "crash.h"
+#include "diag.h"
 #include "hook.h"
 #include "lua_engine.h"
 #include "ui_bridge.h"
@@ -36,6 +37,7 @@ void* bootThread(void*) {
   bool ok = hookThumb(target, (void*)hook_CGame_Process, (void**)&orig_CGame_Process, kExpect);
   LOGI("CGame::Process hook: %s (orig=%p)", ok ? "OK" : "BASARISIZ", (void*)orig_CGame_Process);
   if (ok) cars::install();
+  diag::installFileProbe();
   return nullptr;
 }
 
